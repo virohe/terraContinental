@@ -66,6 +66,10 @@ public final class SmokeTest {
     }
 
     private static void step(Minecraft mc) {
+        if ("atlas".equals(System.getProperty("terra_continental.smokeMode"))) {
+            atlasStep(mc);
+            return;
+        }
         switch (t) {
             case 0 -> {
                 LOGGER.info("[smoke] in world at {}", mc.player.blockPosition());
@@ -116,6 +120,92 @@ public final class SmokeTest {
             case 4570 -> mc.setScreen(null);
             case 4580 -> {
                 LOGGER.info("[smoke] final reveal: {}", MapReveal.debugStatus());
+                LOGGER.info("[smoke] done; quitting");
+                mc.level.disconnect();
+                mc.disconnect();
+                mc.stop();
+            }
+            default -> {
+            }
+        }
+    }
+
+    /**
+     * The World Atlas book only (-Dterra_continental.smokeMode=atlas): the world spread, the
+     * player's continent with its village tracker open, the pregen estimate, then E to close.
+     * Changes nothing in the world but making the player an admin.
+     */
+    private static void atlasStep(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        switch (t) {
+            case 0 -> {
+                LOGGER.info("[smoke] in world at {}", mc.player.blockPosition());
+                if (server != null) server.execute(() -> server.getPlayerList().getPlayers()
+                        .forEach(sp -> server.getPlayerList().op(sp.getGameProfile())));
+                LOGGER.info("[smoke] atlas is a lectern book: {}", new net.minecraft.world.item.ItemStack(
+                        com.terracontinental.TerraContinental.WORLD_ATLAS.get()).is(net.minecraft.tags.ItemTags.LECTERN_BOOKS));
+            }
+            case 60 -> {
+                if (server != null) server.execute(() -> WorldAtlasItem.open(server.getPlayerList().getPlayers().get(0)));
+            }
+            case 400 -> {
+                LOGGER.info("[smoke] screen with the atlas: {}", mc.screen == null ? null : mc.screen.getClass().getName());
+                if (mc.screen instanceof AtlasBookScreen book) LOGGER.info("[smoke] atlas: {}", book.debug("summary"));
+                shot(mc, "atlas-0-world");
+            }
+            case 410 -> {
+                if (mc.screen instanceof AtlasBookScreen book) LOGGER.info("[smoke] atlas: {}", book.debug("here"));
+            }
+            case 700 -> shot(mc, "atlas-1-continent");
+            case 710 -> {
+                if (mc.screen instanceof AtlasBookScreen book) LOGGER.info("[smoke] atlas: {}", book.debug("villages"));
+            }
+            case 740 -> shot(mc, "atlas-2-villages");
+            case 750 -> {
+                if (mc.screen instanceof AtlasBookScreen book) LOGGER.info("[smoke] atlas: {}", book.debug("popup"));
+            }
+            case 780 -> shot(mc, "atlas-3-popup");
+            case 790 -> {
+                if (mc.screen != null) {
+                    var key = mc.options.keyInventory.getKey();
+                    mc.screen.keyPressed(key.getValue(), 0, 0); // closes the estimate
+                    mc.screen.keyPressed(key.getValue(), 0, 0); // closes the book
+                }
+            }
+            case 800 -> LOGGER.info("[smoke] screen after E twice: {}", mc.screen == null ? null : mc.screen.getClass().getName());
+            case 820 -> {
+                // The atlas on a lectern beside the player: a right-click opens the book.
+                if (server != null) server.execute(() -> {
+                    ServerPlayer sp = server.getPlayerList().getPlayers().get(0);
+                    var level = sp.serverLevel();
+                    var pos = sp.blockPosition().east(2);
+                    level.setBlockAndUpdate(pos, net.minecraft.world.level.block.Blocks.LECTERN.defaultBlockState());
+                    boolean placed = net.minecraft.world.level.block.LecternBlock.tryPlaceBook(sp, level, pos, level.getBlockState(pos),
+                            new net.minecraft.world.item.ItemStack(com.terracontinental.TerraContinental.WORLD_ATLAS.get()));
+                    LOGGER.info("[smoke] atlas placed on a lectern: {}", placed);
+                    sp.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, net.minecraft.world.item.ItemStack.EMPTY);
+                    sp.gameMode.useItemOn(sp, level, net.minecraft.world.item.ItemStack.EMPTY, net.minecraft.world.InteractionHand.MAIN_HAND,
+                            new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(pos), net.minecraft.core.Direction.UP, pos, false));
+                });
+            }
+            case 1000 -> {
+                LOGGER.info("[smoke] screen after using the lectern: {}", mc.screen == null ? null : mc.screen.getClass().getName());
+                shot(mc, "atlas-4-lectern");
+                mc.setScreen(null);
+                if (server != null) server.execute(() -> {
+                    ServerPlayer sp = server.getPlayerList().getPlayers().get(0);
+                    var level = sp.serverLevel();
+                    var pos = sp.blockPosition().east(2);
+                    sp.setShiftKeyDown(true);
+                    sp.gameMode.useItemOn(sp, level, net.minecraft.world.item.ItemStack.EMPTY, net.minecraft.world.InteractionHand.MAIN_HAND,
+                            new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(pos), net.minecraft.core.Direction.UP, pos, false));
+                    sp.setShiftKeyDown(false);
+                    LOGGER.info("[smoke] after a sneak-click: lectern has a book {}, player holds an atlas {}",
+                            level.getBlockState(pos).getValue(net.minecraft.world.level.block.LecternBlock.HAS_BOOK),
+                            sp.getInventory().contains(new net.minecraft.world.item.ItemStack(com.terracontinental.TerraContinental.WORLD_ATLAS.get())));
+                });
+            }
+            case 1040 -> {
                 LOGGER.info("[smoke] done; quitting");
                 mc.level.disconnect();
                 mc.disconnect();

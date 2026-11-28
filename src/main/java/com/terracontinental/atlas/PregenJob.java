@@ -3,8 +3,6 @@ package com.terracontinental.atlas;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.mojang.logging.LogUtils;
-import net.minecraft.ChatFormatting;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
@@ -72,7 +70,7 @@ public final class PregenJob {
     private int running;     // tickets held
     private int doneCount;   // done since start of this session (mark included)
     private long sessionStart = System.currentTimeMillis();
-    private long lastSave = System.currentTimeMillis(), lastLog = System.currentTimeMillis(), lastNotify;
+    private long lastSave = System.currentTimeMillis(), lastLog = System.currentTimeMillis();
     // The LOD phase: when it began this session, DH's finished-task count when it last changed, and when.
     private long lodsStart, lodsLastCheck, lodsLastChange, lodsCompleted = -1;
     private boolean lodsStarted;
@@ -234,10 +232,6 @@ public final class PregenJob {
                 mask.continent.name(), doneCount, mask.chunks.length, 100.0 * doneCount / mask.chunks.length,
                 rate, running, eta);
         LOGGER.info(line);
-        if (now - lastNotify >= 60_000) {
-            lastNotify = now;
-            notifyOps(Component.literal(line.substring(9)).withStyle(ChatFormatting.GRAY));
-        }
     }
 
     private void finishChunks() {
@@ -246,8 +240,6 @@ public final class PregenJob {
         lastLog = System.currentTimeMillis();
         LOGGER.info("[pregen] {}: all {} chunks done ({} of generating, {} failed)", mask.continent.name(),
                 mask.chunks.length, duration(secs), failures);
-        notifyOps(Component.literal("[pregen] " + mask.continent.name() + ": all " + mask.chunks.length
-                + " chunks generated in " + duration(secs)).withStyle(ChatFormatting.GREEN));
         level.save(null, true, false);
         markPregenerated(server, mask.continent.key());
         if (state.lods && ModList.get().isLoaded("distanthorizons")) {
@@ -272,8 +264,6 @@ public final class PregenJob {
         LOGGER.info("[pregen] {}: building LODs: /{}", mask.continent.name(), cmd);
         try {
             server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), cmd);
-            notifyOps(Component.literal("[pregen] Distant Horizons is building the LODs (/dh pregen status)")
-                    .withStyle(ChatFormatting.GREEN));
         } catch (RuntimeException e) {
             LOGGER.warn("[pregen] couldn't start the DH pregen: {}", e.toString());
             finishLods("couldn't start Distant Horizons' pregen");
@@ -321,8 +311,6 @@ public final class PregenJob {
 
     private void finishLods(String how) {
         LOGGER.info("[pregen] {}: LODs done: {}", mask.continent.name(), how);
-        notifyOps(Component.literal("[pregen] " + mask.continent.name() + ": done. " + how)
-                .withStyle(ChatFormatting.GREEN));
         state.phase = "done";
         save();
         active = null;
@@ -338,6 +326,33 @@ public final class PregenJob {
                 duration((now - sessionStart) / 1000));
     }
 
+    /** For the World Atlas's status page. */
+    public AtlasStatus.Job snapshot() {
+        int left = mask.chunks.length - doneCount;
+        long eta = rate > 0.1 ? (long) (left / rate) : -1;
+        return new AtlasStatus.Job(mask.continent.key(), mask.continent.name(), state.phase, doneCount,
+                mask.chunks.length, (float) rate, eta, state.paused);
+    }
+
+    /**
+     * {chunks/s} this world's last pregen ran at (its chunks over its generating time, paused
+     * time not counted), or null if none ran a minute.
+     */
+    @Nullable
+    public static float[] measuredRate(MinecraftServer server) {
+        PregenJob j = active;
+        if (j != null && j.rate > 0.1 && j.state.millis > 60_000) return new float[]{(float) j.rate};
+        Path f = file(server);
+        if (!Files.isRegularFile(f)) return null;
+        try {
+            State s = GSON.fromJson(Files.readString(f), State.class);
+            if (s == null || s.seed != server.overworld().getSeed() || s.millis < 60_000 || s.mark <= 0) return null;
+            return new float[]{(float) (s.mark * 1000.0 / s.millis)};
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
     public void setPaused(boolean p) {
         state.paused = p;
         save();
@@ -349,14 +364,6 @@ public final class PregenJob {
     }
 
     // -- helpers ------------------------------------------------------------------------------------
-
-    private void notifyOps(Component msg) {
-        for (var p : server.getPlayerList().getPlayers()) {
-            if (server.getPlayerList().isOp(p.getGameProfile()) || server.isSingleplayerOwner(p.getGameProfile())) {
-                p.sendSystemMessage(msg);
-            }
-        }
-    }
 
     void save() {
         lastSave = System.currentTimeMillis();

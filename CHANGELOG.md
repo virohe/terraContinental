@@ -5,6 +5,31 @@ reconstructed on 2026-09-27; everything from
 0.0.1 to 0.7.3 landed in one catch-up commit (`15597b7`) because it had not been committed as
 it happened. Earlier history is in `git log`.
 
+## 0.15.1 — 2026-11-28
+
+- **The World Atlas is a book** (user, 2026-11-28). It looks like a written book for now (its own
+  texture comes later), opens with a page turn, and sits on a lectern: right-clicking the lectern
+  opens the atlas, sneaking with an empty hand takes it back.
+- **Two-page book screen** in place of the full-screen map: the vanilla book page twice, no Done
+  button (E or Esc closes it). The first spread is the world map (drag, scroll to zoom, hover a
+  continent, click it to turn to its pages) and the world's facts: land area, ocean share, the
+  continents (click to turn), and the running pregen with Pause, Resume and Cancel. Then a spread
+  per continent, alphabetical: its own map at 32-96 blocks a point (it zooms out only to the whole
+  continent) and its land, size, centre, tallest peak, pregen status and a village tracker. The
+  tracker counts the Terra Towns settlements found so far; opened, it lists each one found with its
+  coordinates and tier and marks them on the map (click one to centre the map on it). A
+  continent's map page is drawn once per world (~15-20 s) and kept in
+  `data/terra_continental/atlas_page_<name>.dat`; the reader's own continent starts as the book opens.
+- **Pregen from the book asks first.** Clicking "Not pregenerated" shows the estimate (chunks,
+  disk for region files and LODs, time at this world's last measured rate or a typical one) with
+  Confirm and Cancel.
+- **Pregens say nothing in chat**; their progress is on the book's first spread. The
+  `/continental pregenerate` commands still answer whoever runs them.
+- **Fix: a world could freeze on load in the giant solver.** A world-plan sampler waiting on a
+  solve "helped" its thread pool, picked up another sample of the same giant, and waited on itself
+  (server thread stuck behind it, seen in the atlas smoke test). The solver now waits without
+  running other tasks.
+
 ## 0.15.0 — 2026-11-28
 
 The user's flight over the Sinnoh playtest world (2026-11-27): the giant read as a lone dome, lesser

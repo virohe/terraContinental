@@ -217,7 +217,7 @@ public final class ContinentsCommand {
         return 1;
     }
 
-    static int defaultInFlight() {
+    public static int defaultInFlight() {
         return Math.max(16, Runtime.getRuntime().availableProcessors() * 4);
     }
 

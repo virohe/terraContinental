@@ -14,18 +14,26 @@ import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 
 /**
- * The atlas, sent to an admin who opens the World Atlas item. Per point one byte of height
+ * The atlas, sent to an admin who opens the World Atlas book. Per point one byte of height
  * (8 blocks a step from sea level) and one of owner (0 sea, 255 island, else continent + 1),
  * deflated: ~440k points come to a few hundred KB, under the 1 MB custom-payload limit.
  */
-public record WorldMapPayload(int half, int step, int sea, byte[] packed, List<Entry> continents,
-                              String pregen) implements CustomPacketPayload {
+public record WorldMapPayload(int half, int step, int sea, int border, byte[] packed, List<Entry> continents,
+                              List<Village> villages, AtlasStatus status) implements CustomPacketPayload {
 
     public static final Type<WorldMapPayload> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath("terra_continental", "world_map"));
 
     public record Entry(String name, String key, float areaKm2, int centerX, int centerZ,
-                        int minX, int minZ, int maxX, int maxZ, boolean pregenerated) {
+                        int minX, int minZ, int maxX, int maxZ, int peakX, int peakZ, int peakY) {
+    }
+
+    /**
+     * A Terra Towns settlement. {@code continent} is its index in {@link #continents}, or -1;
+     * {@code tier} is hamlet, village, town or city.
+     */
+    public record Village(String name, int x, int z, String tier, boolean gymCleared, boolean discovered,
+                          int continent) {
     }
 
     public static final StreamCodec<ByteBuf, WorldMapPayload> CODEC = StreamCodec.of(
@@ -34,6 +42,7 @@ public record WorldMapPayload(int half, int step, int sea, byte[] packed, List<E
                 f.writeVarInt(p.half);
                 f.writeVarInt(p.step);
                 f.writeVarInt(p.sea);
+                f.writeVarInt(p.border);
                 f.writeByteArray(p.packed);
                 f.writeVarInt(p.continents.size());
                 for (Entry e : p.continents) {
@@ -46,21 +55,39 @@ public record WorldMapPayload(int half, int step, int sea, byte[] packed, List<E
                     f.writeInt(e.minZ);
                     f.writeInt(e.maxX);
                     f.writeInt(e.maxZ);
-                    f.writeBoolean(e.pregenerated);
+                    f.writeInt(e.peakX);
+                    f.writeInt(e.peakZ);
+                    f.writeInt(e.peakY);
                 }
-                f.writeUtf(p.pregen);
+                f.writeVarInt(p.villages.size());
+                for (Village v : p.villages) {
+                    f.writeUtf(v.name);
+                    f.writeInt(v.x);
+                    f.writeInt(v.z);
+                    f.writeUtf(v.tier);
+                    f.writeBoolean(v.gymCleared);
+                    f.writeBoolean(v.discovered);
+                    f.writeVarInt(v.continent + 1);
+                }
+                AtlasStatus.CODEC.encode(buf, p.status);
             },
             buf -> {
                 FriendlyByteBuf f = new FriendlyByteBuf(buf);
-                int half = f.readVarInt(), step = f.readVarInt(), sea = f.readVarInt();
+                int half = f.readVarInt(), step = f.readVarInt(), sea = f.readVarInt(), border = f.readVarInt();
                 byte[] packed = f.readByteArray(4 << 20);
                 int count = f.readVarInt();
                 List<Entry> list = new ArrayList<>(count);
                 for (int i = 0; i < count; i++) {
                     list.add(new Entry(f.readUtf(), f.readUtf(), f.readFloat(), f.readInt(), f.readInt(),
-                            f.readInt(), f.readInt(), f.readInt(), f.readInt(), f.readBoolean()));
+                            f.readInt(), f.readInt(), f.readInt(), f.readInt(), f.readInt(), f.readInt(), f.readInt()));
                 }
-                return new WorldMapPayload(half, step, sea, packed, list, f.readUtf());
+                int nv = f.readVarInt();
+                List<Village> villages = new ArrayList<>(nv);
+                for (int i = 0; i < nv; i++) {
+                    villages.add(new Village(f.readUtf(), f.readInt(), f.readInt(), f.readUtf(), f.readBoolean(),
+                            f.readBoolean(), f.readVarInt() - 1));
+                }
+                return new WorldMapPayload(half, step, sea, border, packed, list, villages, AtlasStatus.CODEC.decode(buf));
             });
 
     @Override
@@ -72,7 +99,8 @@ public record WorldMapPayload(int half, int step, int sea, byte[] packed, List<E
         return 2 * half + 1;
     }
 
-    public static WorldMapPayload of(ContinentAtlas a, java.util.Set<String> pregenerated, String pregen) {
+    public static WorldMapPayload of(ContinentAtlas a, int border, List<int[]> peaks, List<Village> villages,
+                                     AtlasStatus status) {
         int nn = a.n * a.n;
         byte[] raw = new byte[2 * nn];
         for (int i = 0; i < nn; i++) {
@@ -89,12 +117,13 @@ public record WorldMapPayload(int half, int step, int sea, byte[] packed, List<E
         d.end();
         List<Entry> list = new ArrayList<>();
         for (ContinentAtlas.Continent c : a.continents) {
+            int[] pk = peaks.get(c.id());
             list.add(new Entry(c.name(), c.key(), (float) c.areaKm2(), c.centerX(), c.centerZ(),
-                    c.minX(), c.minZ(), c.maxX(), c.maxZ(), pregenerated.contains(c.key())));
+                    c.minX(), c.minZ(), c.maxX(), c.maxZ(), pk[0], pk[1], pk[2]));
         }
         byte[] packed = out.toByteArray();
         com.mojang.logging.LogUtils.getLogger().info("[atlas] world map payload: {} KB for {} points", packed.length / 1024, nn);
-        return new WorldMapPayload(a.half, ContinentAtlas.STEP, a.sea, packed, list, pregen);
+        return new WorldMapPayload(a.half, ContinentAtlas.STEP, a.sea, border, packed, list, villages, status);
     }
 
     /** {heights, owners}, each n x n. */

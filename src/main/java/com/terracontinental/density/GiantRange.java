@@ -713,9 +713,16 @@ public final class GiantRange {
         return h;
     }
 
+    /**
+     * Runs r on the solver pool and waits. The wait must not be a ForkJoinTask join: from a
+     * common-pool worker (the world plan samples in a parallel stream) such a join "helps" by
+     * running other common-pool tasks, one of those asked for this same giant, and the thread
+     * waited on its own solve forever (server frozen on world load, atlas smoke test 2026-11-28).
+     * A CompletableFuture's join only blocks.
+     */
     private static void run(Runnable r) {
         if (inPool()) r.run();
-        else POOL.submit(r).join();
+        else java.util.concurrent.CompletableFuture.runAsync(r, POOL).join();
     }
 
     private static boolean inPool() {

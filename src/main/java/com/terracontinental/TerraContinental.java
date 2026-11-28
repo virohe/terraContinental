@@ -98,14 +98,24 @@ public class TerraContinental {
 
     public TerraContinental(IEventBus modEventBus, ModContainer modContainer) {
         ITEMS.register(modEventBus);
-        modEventBus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent e) ->
-                e.registrar("1").optional().playToClient(com.terracontinental.atlas.WorldMapPayload.TYPE,
-                        com.terracontinental.atlas.WorldMapPayload.CODEC,
-                        (payload, ctx) -> ctx.enqueueWork(() -> {
-                            if (net.neoforged.fml.loading.FMLEnvironment.dist.isClient()) {
-                                com.terracontinental.client.WorldMapClient.open(payload);
-                            }
-                        })));
+        modEventBus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent e) -> {
+            var r = e.registrar("2").optional();
+            boolean client = net.neoforged.fml.loading.FMLEnvironment.dist.isClient();
+            r.playToClient(com.terracontinental.atlas.WorldMapPayload.TYPE, com.terracontinental.atlas.WorldMapPayload.CODEC,
+                    (payload, ctx) -> ctx.enqueueWork(() -> {
+                        if (client) com.terracontinental.client.WorldMapClient.open(payload);
+                    }));
+            r.playToClient(com.terracontinental.atlas.AtlasStatus.Payload.TYPE, com.terracontinental.atlas.AtlasStatus.Payload.CODEC,
+                    (payload, ctx) -> ctx.enqueueWork(() -> {
+                        if (client) com.terracontinental.client.WorldMapClient.status(payload.status());
+                    }));
+            r.playToClient(com.terracontinental.atlas.ContinentDetailPayload.TYPE, com.terracontinental.atlas.ContinentDetailPayload.CODEC,
+                    (payload, ctx) -> ctx.enqueueWork(() -> {
+                        if (client) com.terracontinental.client.WorldMapClient.detail(payload);
+                    }));
+            r.playToServer(com.terracontinental.atlas.AtlasStatus.Action.TYPE, com.terracontinental.atlas.AtlasStatus.Action.CODEC,
+                    (payload, ctx) -> ctx.enqueueWork(() -> com.terracontinental.atlas.AtlasServer.handle(payload, ctx)));
+        });
         DENSITY_FUNCTION_TYPES.register(modEventBus);
         PLACEMENT_TYPES.register(modEventBus);
         PLACEMENT_MODIFIERS.register(modEventBus);
@@ -126,6 +136,7 @@ public class TerraContinental {
             }
         }
         modEventBus.addListener(TerraContinental::addPackFinders);
+        NeoForge.EVENT_BUS.addListener(com.terracontinental.atlas.AtlasServer::onRightClickBlock);
         NeoForge.EVENT_BUS.addListener(DumpBiomesCommand::onRegisterCommands);
         NeoForge.EVENT_BUS.addListener(BiomeMapCommand::onRegisterCommands);
         NeoForge.EVENT_BUS.addListener(com.terracontinental.commands.CaveCensusCommand::onRegisterCommands);
