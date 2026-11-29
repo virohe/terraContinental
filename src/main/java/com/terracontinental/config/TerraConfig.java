@@ -37,6 +37,9 @@ public class TerraConfig {
     public static final ModConfigSpec.IntValue STRUCTURE_LINE_GAP;
     public static final ModConfigSpec.IntValue DRY_START_MAX_WATER;
     public static final ModConfigSpec.BooleanValue HORIZON_LODS;
+    public static final ModConfigSpec.IntValue PREGEN_DH_THREADS;
+    public static final ModConfigSpec.DoubleValue PREGEN_DH_RATIO;
+    public static final ModConfigSpec.BooleanValue PREGEN_WHILE_PAUSED;
 
     static {
         BUILDER.push("continent_shaping");
@@ -200,6 +203,18 @@ public class TerraConfig {
                          "real chunks replace it as they are made) instead of generating chunks for its LODs.",
                          "Needs Distant Horizons' generation on (its generationMaxChunkRadius 0 or large).")
                 .define("horizon_lods", true);
+        BUILDER.pop();
+
+        BUILDER.push("pregen");
+        PREGEN_DH_THREADS = BUILDER
+                .comment("Distant Horizons threads while a /continental pregenerate job generates its chunks. Distant Horizons builds LODs from every new chunk and competes with generation for the CPU; the job's LOD phase builds them afterwards. 0 leaves Distant Horizons' own setting alone. Default: 1")
+                .defineInRange("distant_horizons_threads", 1, 0, 64);
+        PREGEN_DH_RATIO = BUILDER
+                .comment("Share of time those Distant Horizons threads may run while the chunks generate (0.01 to 1.0). Default: 0.1")
+                .defineInRange("distant_horizons_runtime_ratio", 0.1, 0.01, 1.0);
+        PREGEN_WHILE_PAUSED = BUILDER
+                .comment("Single-player: keep a pregen running while the game is paused (Esc menu or window in the background). The world itself stays frozen; only chunks generate. Default: true")
+                .define("run_while_paused", true);
         BUILDER.pop();
 
         SPEC = BUILDER.build();

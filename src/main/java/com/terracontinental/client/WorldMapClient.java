@@ -21,7 +21,9 @@ public final class WorldMapClient {
     }
 
     public static void status(AtlasStatus status) {
-        if (Minecraft.getInstance().screen instanceof AtlasBookScreen book) book.status(status);
+        var screen = Minecraft.getInstance().screen;
+        if (screen instanceof AtlasBookScreen book) book.status(status);
+        else if (screen instanceof AfkPregenScreen afk) afk.status(status);
     }
 
     public static void detail(ContinentDetailPayload detail) {

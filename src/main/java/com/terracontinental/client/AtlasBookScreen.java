@@ -561,6 +561,10 @@ public final class AtlasBookScreen extends Screen {
             }
         }
         int w = 0;
+        if ("chunks".equals(j.phase()) && !j.paused()) {
+            link(g, "Leave it running ›", x, y, mx, my, LINK, 0, k -> Minecraft.getInstance().setScreen(new AfkPregenScreen()));
+            y += LINE;
+        }
         if ("chunks".equals(j.phase())) {
             w = link(g, j.paused() ? "Resume" : "Pause", x, y, mx, my, LINK, 0,
                     k -> send(status.job() != null && status.job().paused() ? "resume" : "pause", "")) + 8;

@@ -217,8 +217,13 @@ public final class ContinentsCommand {
         return 1;
     }
 
+    /**
+     * Chunks asked for at once. Generation runs in stages that wait on neighbours, so the workers
+     * need a deep queue to stay busy: on 16 threads, 64 in flight ran 22.6 chunks/s and 256 ran
+     * 30.1 with the heap unchanged (pregen benchmark, 2026-11-28).
+     */
     public static int defaultInFlight() {
-        return Math.max(16, Runtime.getRuntime().availableProcessors() * 4);
+        return Math.min(512, Math.max(64, Runtime.getRuntime().availableProcessors() * 16));
     }
 
     // -- server lifecycle -------------------------------------------------------------------------

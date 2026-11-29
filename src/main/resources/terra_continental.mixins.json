@@ -20,6 +20,9 @@
     "terrain.MonumentDepthMixin",
     "terrain.OffsetListMixin",
     "terrain.DensityHashCacheMixin",
+    "terrain.WorldGenRegionTrackMixin",
+    "terrain.CarverBiomesMixin",
+    "terrain.WorldGenRegionAccessor",
     "MinecraftServerAccessor",
     "ServerChunkCacheInvoker",
     "VillageCarverMixins",
@@ -37,6 +40,8 @@
     "client.MinecraftWorldLoadMixin",
     "client.LoadingMusicMixin",
     "client.SoundVolumeFadeMixin",
-    "client.CreateWorldScreenInvoker"
+    "client.CreateWorldScreenInvoker",
+    "client.GameRendererAfkMixin",
+    "client.IntegratedServerPregenMixin"
   ]
 }

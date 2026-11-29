@@ -11,6 +11,7 @@ public final class ClientSetup {
 
     public static void init() {
         SmokeTest.init();
+        NeoForge.EVENT_BUS.addListener(PausePregenOverlay::onRender);
         if (MapReveal.available()) {
             NeoForge.EVENT_BUS.addListener(MapReveal::onLogin);
             NeoForge.EVENT_BUS.addListener(MapReveal::onLogout);

@@ -5,7 +5,9 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "BWGOceanBiomeMixin",
-    "BWGPumpkinFeatureMixin"
+    "BWGPumpkinFeatureMixin",
+    "BWGCragGardenMixin",
+    "BWGBasaltBarreraMixin"
   ],
   "injectors": {
     "defaultRequire": 0

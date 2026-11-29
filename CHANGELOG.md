@@ -5,6 +5,36 @@ reconstructed on 2026-09-27; everything from
 0.0.1 to 0.7.3 landed in one catch-up commit (`15597b7`) because it had not been committed as
 it happened. Earlier history is in `git log`.
 
+## 0.15.2 — 2026-11-28
+
+Faster world generation and a single-player pregen you can leave running (user, 2026-11-28:
+"ways that a player or server admin can basically AFK and allow the game to use all of its compute
+on the pregen"). Measured on world 95's Johto with the new pregen benchmark (`tools/pregen_bench.sh`,
+report in `docs/reports/2026-11-28-afk-pregen.md`): single-player went from 2.3 to 26.6 chunks/s.
+
+- **Biome lookups during generation read the biomes chunks already hold.** Biomes We've Gone's
+  Crag Gardens and Basalt Barrera passes, and vanilla's cave carving, looked biomes up again through
+  the biome source with the plain climate sampler, skipping the caches generation uses. On this
+  terrain one such lookup costs milliseconds, and they took 78% (BWG) and then 37% (carving) of
+  the generation threads' time. They now read the stored biomes, with the same blur and seed.
+  Cells on a biome's edge still use the biome source: there a rounding difference between the cached
+  and plain climate functions can pick the neighbouring biome, so those keep the answer they always
+  had (verify run: 0 differences in 1,000,000 lookups on fresh chunks). A chunk saved half-made by an
+  older version follows the biomes it stored. Every chunk generates faster: exploring, servers and
+  pregens alike.
+- **Pregens ask for 256 chunks at once** on 16 threads (16 per thread, 64 to 512), up from 64:
+  generation waits on neighbours, and the deeper queue kept the workers busy (22.6 to 30.1 chunks/s).
+- **Distant Horizons is held back while a pregen's chunks generate.** It turned every new chunk
+  into LODs on 8 threads, taking 6 of the 12 busy cores; the pregen's LOD phase builds them
+  afterwards anyway. New `[pregen]` settings: `distant_horizons_threads` (default 1, 0 leaves DH
+  alone) and `distant_horizons_runtime_ratio` (default 0.1). Restored when the chunks are done,
+  the job is cancelled or the server stops.
+- **A paused single-player game keeps pregenerating.** Paused (Esc menu, or the window in the
+  background), only the pregen and the chunk system run; mobs, time and redstone stay frozen.
+  The pause menu shows the pregen's progress. `[pregen] run_while_paused` (default true).
+- **"Leave it running" in the World Atlas** opens a plain progress screen that stops drawing the
+  world; Esc or E goes back.
+
 ## 0.15.1 — 2026-11-28
 
 - **The World Atlas is a book** (user, 2026-11-28). It looks like a written book for now (its own

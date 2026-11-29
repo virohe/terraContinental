@@ -117,6 +117,7 @@ public final class PregenJob {
         PregenJob job = new PregenJob(server, level, mask, s);
         active = job;
         job.save();
+        job.throttleDhForChunks();
         LOGGER.info("[pregen] {}: {} chunks ({} km2 of land, {} islands, chunks {},{} to {},{}), {} at a time",
                 mask.continent.name(), mask.chunks.length, Math.round(mask.landKm2), mask.islands,
                 mask.minChunkX, mask.minChunkZ, mask.maxChunkX, mask.maxChunkZ, s.inFlight);
@@ -150,11 +151,13 @@ public final class PregenJob {
             job.done.clear();
         }
         active = job;
+        job.throttleDhForChunks();
         LOGGER.info("[pregen] {}: resuming at {} / {} ({})", mask.continent.name(), s.mark, s.total, s.phase);
         return job;
     }
 
     public void cancel() {
+        releaseDh();
         state.phase = "done";
         releaseAll();
         save();
@@ -166,6 +169,7 @@ public final class PregenJob {
     public static void onServerStopping() {
         PregenJob j = active;
         if (j == null) return;
+        j.releaseDh();
         j.releaseAll();
         j.save();
         active = null;
@@ -241,6 +245,7 @@ public final class PregenJob {
         LOGGER.info("[pregen] {}: all {} chunks done ({} of generating, {} failed)", mask.continent.name(),
                 mask.chunks.length, duration(secs), failures);
         level.save(null, true, false);
+        releaseDh();
         markPregenerated(server, mask.continent.key());
         if (state.lods && ModList.get().isLoaded("distanthorizons")) {
             state.phase = "lods";
@@ -350,6 +355,63 @@ public final class PregenJob {
             return new float[]{(float) (s.mark * 1000.0 / s.millis)};
         } catch (IOException | RuntimeException e) {
             return null;
+        }
+    }
+
+    private boolean dhThrottled;
+
+    /** Whether a paused single-player game keeps generating (the bench can turn it off). */
+    public static boolean runsWhilePaused() {
+        try {
+            return !com.terracontinental.config.TerraConfig.SPEC.isLoaded()
+                    || com.terracontinental.config.TerraConfig.PREGEN_WHILE_PAUSED.get();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** The configured Distant Horizons budget for the chunk phase, as "threads:ratio", or null for none. */
+    @Nullable
+    private static String configuredDhThrottle() {
+        try {
+            if (!com.terracontinental.config.TerraConfig.SPEC.isLoaded()) return "1:0.1";
+            int n = com.terracontinental.config.TerraConfig.PREGEN_DH_THREADS.get();
+            return n <= 0 ? null : n + ":" + com.terracontinental.config.TerraConfig.PREGEN_DH_RATIO.get();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Holds Distant Horizons to its configured budget while this job's chunks generate. */
+    private void throttleDhForChunks() {
+        String spec = configuredDhThrottle();
+        if (spec != null && "chunks".equals(state.phase)) setDhThrottle(spec);
+    }
+
+    /** "threads:ratio" for Distant Horizons while the chunks generate (see {@link DhThrottle}). */
+    public void setDhThrottle(String spec) {
+        if (!ModList.get().isLoaded("distanthorizons")) return;
+        if ("off".equals(spec)) {
+            releaseDh();
+            return;
+        }
+        String[] p = spec.split(":");
+        try {
+            DhThrottle.engage(Integer.parseInt(p[0]), p.length > 1 ? Double.parseDouble(p[1]) : 1.0);
+            dhThrottled = true;
+            LOGGER.info("[pregen] Distant Horizons held to {} while the chunks generate", spec);
+        } catch (Throwable t) {
+            LOGGER.warn("[pregen] couldn't throttle Distant Horizons: {}", t.toString());
+        }
+    }
+
+    private void releaseDh() {
+        if (!dhThrottled) return;
+        dhThrottled = false;
+        try {
+            DhThrottle.release();
+        } catch (Throwable t) {
+            LOGGER.warn("[pregen] couldn't restore Distant Horizons' threads: {}", t.toString());
         }
     }
 

@@ -66,6 +66,10 @@ public final class SmokeTest {
     }
 
     private static void step(Minecraft mc) {
+        if ("pregen".equals(System.getProperty("terra_continental.smokeMode"))) {
+            PregenBench.step(mc, t);
+            return;
+        }
         if ("atlas".equals(System.getProperty("terra_continental.smokeMode"))) {
             atlasStep(mc);
             return;
