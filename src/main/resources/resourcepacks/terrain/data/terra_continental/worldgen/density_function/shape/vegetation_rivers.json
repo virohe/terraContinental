@@ -1,6 +1,11 @@
 {
+ "_comment": "Vegetation (humidity) pushed apart on either side of the big rivers. Its base goes through terra_continental:climate_hook, so a climate mod (Terra Climate) can supply its own wetness and the river push still applies on top.",
  "type": "minecraft:add",
- "argument1": "minecraft:overworld/vegetation",
+ "argument1": {
+  "type": "terra_continental:climate_hook",
+  "channel": "vegetation",
+  "fallback": "minecraft:overworld/vegetation"
+ },
  "argument2": {
   "type": "minecraft:mul",
   "argument1": 0.6,

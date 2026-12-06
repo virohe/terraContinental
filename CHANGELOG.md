@@ -5,6 +5,17 @@ reconstructed on 2026-09-27; everything from
 0.0.1 to 0.7.3 landed in one catch-up commit (`15597b7`) because it had not been committed as
 it happened. Earlier history is in `git log`.
 
+## 0.16.0 — 2026-12-06
+
+- **Climate hook for Terra Climate.** The router's temperature and the vegetation base now go
+  through `terra_continental:climate_hook` (`api/ClimateHook`): Terra Continental's own noise
+  climate unless a climate mod sets a provider, so TC alone is unchanged. The world types' copies
+  are hooked too (`tools/make_world_types.py`), whose lush-cave helper looked for a vegetation id
+  the seam no longer uses; it now swaps the current one, so a fresh run no longer turns TC:
+  Climates' vegetation into the seam's.
+  A provider that doesn't read TC's own value says so (`wantsFallback`), and TC then skips evaluating
+  its noise for that lookup.
+
 ## 0.15.2 — 2026-11-28
 
 Faster world generation and a single-player pregen you can leave running (user, 2026-11-28:

@@ -2,7 +2,11 @@
   "type": "minecraft:add",
   "argument1": {
     "type": "minecraft:add",
-    "argument1": "terra_continental:climate/vegetation_large",
+    "argument1": {
+      "type": "terra_continental:climate_hook",
+      "channel": "vegetation",
+      "fallback": "terra_continental:climate/vegetation_large"
+    },
     "argument2": {
       "type": "minecraft:mul",
       "argument1": {
@@ -24,7 +28,11 @@
         "argument1": {
           "type": "minecraft:spline",
           "spline": {
-            "coordinate": "terra_continental:climate/vegetation_large",
+            "coordinate": {
+              "type": "terra_continental:climate_hook",
+              "channel": "vegetation",
+              "fallback": "terra_continental:climate/vegetation_large"
+            },
             "points": [
               {
                 "location": -1.0,
@@ -52,7 +60,11 @@
         "argument2": {
           "type": "minecraft:mul",
           "argument1": -1.0,
-          "argument2": "terra_continental:climate/vegetation_large"
+          "argument2": {
+            "type": "terra_continental:climate_hook",
+            "channel": "vegetation",
+            "fallback": "terra_continental:climate/vegetation_large"
+          }
         }
       }
     }
@@ -102,7 +114,11 @@
           "argument1": -1.0,
           "argument2": {
             "type": "minecraft:add",
-            "argument1": "terra_continental:climate/vegetation_large",
+            "argument1": {
+              "type": "terra_continental:climate_hook",
+              "channel": "vegetation",
+              "fallback": "terra_continental:climate/vegetation_large"
+            },
             "argument2": {
               "type": "minecraft:mul",
               "argument1": {
@@ -124,7 +140,11 @@
                 "argument1": {
                   "type": "minecraft:spline",
                   "spline": {
-                    "coordinate": "terra_continental:climate/vegetation_large",
+                    "coordinate": {
+                      "type": "terra_continental:climate_hook",
+                      "channel": "vegetation",
+                      "fallback": "terra_continental:climate/vegetation_large"
+                    },
                     "points": [
                       {
                         "location": -1.0,
@@ -152,7 +172,11 @@
                 "argument2": {
                   "type": "minecraft:mul",
                   "argument1": -1.0,
-                  "argument2": "terra_continental:climate/vegetation_large"
+                  "argument2": {
+                    "type": "terra_continental:climate_hook",
+                    "channel": "vegetation",
+                    "fallback": "terra_continental:climate/vegetation_large"
+                  }
                 }
               }
             }

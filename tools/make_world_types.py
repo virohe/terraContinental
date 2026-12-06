@@ -45,6 +45,11 @@ def large_noise(noise):
                       "shift_x": "minecraft:shift_x", "shift_y": 0.0, "shift_z": "minecraft:shift_z"}}}
 
 
+def hook(channel, f):
+    # TC's climate unless a climate mod (Terra Climate) supplies its own: terra_continental:climate_hook.
+    return {"type": "terra_continental:climate_hook", "channel": channel, "fallback": f}
+
+
 def temperate_spawn(t):
     # Same blend as the seam's noise_router/temperature: t + mask * (temperate - t).
     return {"type": "minecraft:add", "argument1": t, "argument2": {
@@ -55,8 +60,11 @@ def temperate_spawn(t):
 
 def lush_caves(v, seam_vegetation):
     # The seam's vegetation router with its input swapped: cave humidity stretch below depth 0.1.
+    # The seam builds on terra_continental:shape/vegetation_rivers (its base hooked inside); here the
+    # whole input is swapped, so the hook goes round the replacement.
     s = json.dumps(seam_vegetation)
-    return json.loads(s.replace('"minecraft:overworld/vegetation"', json.dumps(v)))
+    assert '"terra_continental:shape/vegetation_rivers"' in s, "the seam's vegetation input changed"
+    return json.loads(s.replace('"terra_continental:shape/vegetation_rivers"', json.dumps(hook("vegetation", v))))
 
 
 def main():
@@ -66,10 +74,10 @@ def main():
 
     write('terra_continental/worldgen/density_function/climate/temperature_large.json', large_noise('minecraft:temperature'))
     write('terra_continental/worldgen/density_function/climate/vegetation_large.json', large_noise('minecraft:vegetation'))
-    write('terra_continental/worldgen/density_function/climate/large/temperature.json', temperate_spawn('terra_continental:climate/temperature_large'))
+    write('terra_continental/worldgen/density_function/climate/large/temperature.json', hook("temperature", temperate_spawn('terra_continental:climate/temperature_large')))
     write('terra_continental/worldgen/density_function/climate/large/vegetation.json', lush_caves('terra_continental:climate/vegetation_large', seam_veg))
-    write('terra_continental/worldgen/density_function/climate/climates/temperature.json', {
-        "type": "minecraft:add", "argument1": 0.0, "argument2": "terra_continental:climate/temperature_large"})
+    write('terra_continental/worldgen/density_function/climate/climates/temperature.json', hook("temperature", {
+        "type": "minecraft:add", "argument1": 0.0, "argument2": "terra_continental:climate/temperature_large"}))
 
     # Large takes the pack's own vegetation router (Temperate's): its noise is about twice as wide as
     # vegetation_large, and vegetation width sets how big biome patches are.

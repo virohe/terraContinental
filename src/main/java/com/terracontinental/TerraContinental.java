@@ -53,6 +53,10 @@ public class TerraContinental {
     public static final Supplier<MapCodec<SpawnClimateMask>> SPAWN_CLIMATE_MASK =
             DENSITY_FUNCTION_TYPES.register("spawn_climate_mask", () -> SpawnClimateMask.CODEC);
 
+    // The climate hook: TC's own climate unless a climate mod (Terra Climate) sets a provider.
+    public static final Supplier<MapCodec<com.terracontinental.api.ClimateHookFunction>> CLIMATE_HOOK =
+            DENSITY_FUNCTION_TYPES.register("climate_hook", () -> com.terracontinental.api.ClimateHookFunction.CODEC);
+
     public static final Supplier<MapCodec<com.terracontinental.density.GiantPeaksFunction>> GIANT_PEAKS =
             DENSITY_FUNCTION_TYPES.register("giant_peaks", () -> com.terracontinental.density.GiantPeaksFunction.CODEC);
 

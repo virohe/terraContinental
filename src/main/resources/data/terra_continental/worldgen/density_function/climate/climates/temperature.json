@@ -1,5 +1,9 @@
 {
-  "type": "minecraft:add",
-  "argument1": 0.0,
-  "argument2": "terra_continental:climate/temperature_large"
+  "type": "terra_continental:climate_hook",
+  "channel": "temperature",
+  "fallback": {
+    "type": "minecraft:add",
+    "argument1": 0.0,
+    "argument2": "terra_continental:climate/temperature_large"
+  }
 }
