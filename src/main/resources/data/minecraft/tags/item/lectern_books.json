@@ -1,6 +1,7 @@
 {
   "replace": false,
   "values": [
-    "terra_continental:world_atlas"
+    "terra_continental:world_atlas",
+    "terra_continental:admin_atlas"
   ]
 }

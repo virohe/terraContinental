@@ -66,19 +66,34 @@ public final class AtlasServer {
 
     // -- opening ----------------------------------------------------------------------------------
 
-    /** Sends the atlas to an admin's screen (building it first if this world has none yet). */
+    /** How long the last chart of the world took, for the hotbar's cooldown sweep while it's drawn. */
+    private static volatile long lastChartMs = 15_000;
+
+    /** Sends the World Atlas to an admin's screen (building it first if this world has none yet). */
     public static void open(ServerPlayer sp) {
+        open(sp, false, null);
+    }
+
+    /**
+     * Sends an atlas to an admin's screen. The admin atlas ({@code admin}) also lists every village
+     * and hamlet, teleports, and has the climate and biome layers. While the world is first charted
+     * (~15 s) the book in hand shows a cooldown sweep for the wait (user, 2026-12-06) and can't be
+     * used again until the map is ready.
+     */
+    public static void open(ServerPlayer sp, boolean admin, @org.jetbrains.annotations.Nullable net.minecraft.world.item.Item book) {
         MinecraftServer server = sp.getServer();
         if (server == null) return;
         if (!sp.hasPermissions(2)) {
-            sp.displayClientMessage(Component.literal("Only an admin can read the World Atlas")
+            sp.displayClientMessage(Component.literal("Only an admin can read the " + (admin ? "Admin" : "World") + " Atlas")
                     .withStyle(ChatFormatting.GRAY), true);
             return;
         }
         ServerLevel level = server.overworld();
-        if (ContinentAtlas.ifReady(level) == null) {
-            sp.displayClientMessage(Component.literal("Charting the world... (about 15 s)")
-                    .withStyle(ChatFormatting.GRAY), true);
+        boolean charting = ContinentAtlas.ifReady(level) == null;
+        long t0 = System.nanoTime();
+        if (charting) {
+            sp.displayClientMessage(Component.literal("Charting the world...").withStyle(ChatFormatting.GRAY), true);
+            if (book != null) sp.getCooldowns().addCooldown(book, (int) Math.max(20, lastChartMs / 50));
         }
         List<Object[]> towns = TownsHook.settlements(level);
         AtlasStatus status = AtlasStatus.of(server, "");
@@ -88,10 +103,14 @@ public final class AtlasServer {
                 int x = (Integer) r[1], z = (Integer) r[2];
                 ContinentAtlas.Continent c = atlas.continentAt(x, z);
                 villages.add(new WorldMapPayload.Village((String) r[0], x, z, (String) r[3], (Boolean) r[4],
-                        (Boolean) r[5], c == null ? -1 : c.id()));
+                        (Boolean) r[5], c == null ? -1 : c.id(), ""));
             }
-            return WorldMapPayload.of(atlas, border(), peaks(level, atlas), villages, status);
+            return WorldMapPayload.of(atlas, border(), peaks(level, atlas), villages, status, admin);
         }, net.minecraft.Util.backgroundExecutor()).whenCompleteAsync((payload, err) -> {
+            if (charting) {
+                lastChartMs = Math.max(1000, (System.nanoTime() - t0) / 1_000_000L);
+                if (book != null) sp.getCooldowns().removeCooldown(book);
+            }
             if (err != null) {
                 LOGGER.error("[atlas] couldn't draw the World Atlas", err);
                 sp.displayClientMessage(Component.literal("The World Atlas couldn't be drawn: " + err.getMessage())
@@ -132,6 +151,28 @@ public final class AtlasServer {
             }
             case "start" -> {
                 start(server, level, sp, a.arg());
+                return;
+            }
+            case "villages" -> {
+                villages(level, sp, a.arg());
+                return;
+            }
+            case "layer" -> {
+                String[] p = a.arg().split("\\|", 2);
+                if (p.length < 2) return;
+                layer(level, p[0], p[1]).whenCompleteAsync((l, err) -> {
+                    if (err != null) LOGGER.warn("[atlas] couldn't draw {}'s {} layer: {}", p[0], p[1], err.toString());
+                    else if (l != null && !sp.hasDisconnected()) PacketDistributor.sendToPlayer(sp, l);
+                }, server);
+                return;
+            }
+            case "tp" -> {
+                String[] p = a.arg().split(" ");
+                try {
+                    teleport(level, sp, Integer.parseInt(p[0]), Integer.parseInt(p[1]));
+                } catch (RuntimeException e) {
+                    LOGGER.warn("[atlas] bad teleport request '{}'", a.arg());
+                }
                 return;
             }
             case "pause" -> {
@@ -181,12 +222,111 @@ public final class AtlasServer {
         sendStatus(sp, "Drawing the pregen border...");
     }
 
+    // -- the admin atlas ---------------------------------------------------------------------------
+
+    /**
+     * Every village the world generates on a continent, found by the same search as
+     * /terracontinental villages, minus those Terra Towns already lists (within {@link #SAME_PLACE}).
+     */
+    private static void villages(ServerLevel level, ServerPlayer sp, String key) {
+        ContinentAtlas atlas = ContinentAtlas.ifReady(level);
+        ContinentAtlas.Continent c = atlas == null ? null : atlas.byKey(key);
+        if (c == null) return;
+        int[] peak = peaks(level, atlas).get(c.id());
+        List<Object[]> towns = TownsHook.settlements(level);
+        com.terracontinental.commands.VillagesCommand.searchForAtlas(level, peak[0], peak[1], rows -> {
+            List<WorldMapPayload.Village> out = new ArrayList<>();
+            for (Object[] r : rows) {
+                int x = (Integer) r[1], z = (Integer) r[2];
+                ContinentAtlas.Continent on = atlas.continentAt(x, z);
+                if (on == null || on.id() != c.id()) continue;
+                boolean listed = false;
+                for (Object[] t : towns) {
+                    long dx = (Integer) t[1] - x, dz = (Integer) t[2] - z;
+                    if (dx * dx + dz * dz < (long) SAME_PLACE * SAME_PLACE) listed = true;
+                }
+                if (!listed) out.add(new WorldMapPayload.Village("", x, z, "village", false, false, c.id(), (String) r[0]));
+            }
+            if (!sp.hasDisconnected()) PacketDistributor.sendToPlayer(sp, new AtlasVillagesPayload(key, out));
+        });
+    }
+
+    /** A generated village this close to a Terra Towns settlement is that settlement. */
+    private static final int SAME_PLACE = 256;
+    /** Layer maps stay under this many points: a biome lookup costs far more than a height. */
+    private static final int LAYER_POINTS = 60_000;
+    private static final Map<String, CompletableFuture<AtlasLayerPayload>> LAYERS = new ConcurrentHashMap<>();
+
+    /** A continent's climate or biome layer, on its page's grid (coarser if need be). */
+    static CompletableFuture<AtlasLayerPayload> layer(ServerLevel level, String key, String kind) {
+        if (!"biome".equals(kind) && !"climate".equals(kind)) return CompletableFuture.completedFuture(null);
+        return LAYERS.computeIfAbsent(key + "|" + kind, k -> detail(level, key).thenApplyAsync(d -> {
+            if (d == null) return null;
+            long t0 = System.nanoTime();
+            short[] h = (short[]) d.unpack()[0];
+            int f = 1;
+            while ((long) ((d.nx() + f - 1) / f) * ((d.nz() + f - 1) / f) > LAYER_POINTS) f++;
+            int nx = (d.nx() + f - 1) / f, nz = (d.nz() + f - 1) / f, step = d.step() * f, ff = f;
+            var gen = level.getChunkSource().getGenerator();
+            int sea = gen.getSeaLevel();
+            byte[] raw;
+            List<String> names = new ArrayList<>();
+            if ("biome".equals(kind)) {
+                BiomeSource bs = gen.getBiomeSource();
+                Climate.Sampler sampler = level.getChunkSource().randomState().sampler();
+                String[] ids = new String[nx * nz];
+                IntStream.range(0, nx * nz).parallel().forEach(i -> {
+                    int ix = i % nx, iz = i / nx;
+                    int y = Math.max(h[(iz * ff) * d.nx() + ix * ff], sea) + 4;
+                    ids[i] = bs.getNoiseBiome(QuartPos.fromBlock(d.ox() + ix * step), QuartPos.fromBlock(y),
+                            QuartPos.fromBlock(d.oz() + iz * step), sampler).unwrapKey()
+                            .map(rk -> rk.location().toString()).orElse("?");
+                });
+                Map<String, Integer> index = new java.util.HashMap<>();
+                raw = new byte[nx * nz];
+                for (int i = 0; i < ids.length; i++) {
+                    Integer at = index.get(ids[i]);
+                    if (at == null && names.size() < 255) {
+                        at = names.size();
+                        index.put(ids[i], at);
+                        names.add(ids[i]);
+                    }
+                    raw[i] = (byte) (at == null ? 0 : at);
+                }
+            } else {
+                var router = level.getChunkSource().randomState().router();
+                DensityFunction temp = router.temperature(), veg = router.vegetation();
+                int nn = nx * nz;
+                raw = new byte[2 * nn];
+                IntStream.range(0, nn).parallel().forEach(i -> {
+                    int ix = i % nx, iz = i / nx;
+                    int y = Math.max(h[(iz * ff) * d.nx() + ix * ff], sea);
+                    var ctx = new DensityFunction.SinglePointContext(d.ox() + ix * step, y, d.oz() + iz * step);
+                    raw[i] = AtlasLayerPayload.climateByte(temp.compute(ctx));
+                    raw[nn + i] = AtlasLayerPayload.climateByte(veg.compute(ctx));
+                });
+            }
+            LOGGER.info("[atlas] {}'s {} layer: {} x {} points at {} blocks in {} ms", key, kind, nx, nz, step,
+                    (System.nanoTime() - t0) / 1_000_000L);
+            return new AtlasLayerPayload(key, kind, d.ox(), d.oz(), step, nx, nz, names, AtlasLayerPayload.deflate(raw));
+        }, net.minecraft.Util.backgroundExecutor()));
+    }
+
+    /** The admin atlas's teleport: onto the ground at (x, z) in the overworld, generating it if need be. */
+    private static void teleport(ServerLevel level, ServerPlayer sp, int x, int z) {
+        level.getChunk(x >> 4, z >> 4); // a full chunk, so the height is real
+        int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+        sp.teleportTo(level, x + 0.5, y, z + 0.5, sp.getYRot(), sp.getXRot());
+        LOGGER.info("[atlas] {} teleported to {}, {}, {}", sp.getGameProfile().getName(), x, y, z);
+    }
+
     // -- a continent's page -----------------------------------------------------------------------
 
     /** The continent's finer map, built once per world and kept in memory. */
     static CompletableFuture<ContinentDetailPayload> detail(ServerLevel level, String key) {
         if (detailSeed != level.getSeed()) {
             DETAIL.clear();
+            LAYERS.clear();
             detailSeed = level.getSeed();
         }
         return DETAIL.computeIfAbsent(key, k -> ContinentAtlas.get(level).thenApplyAsync(atlas -> {
@@ -302,7 +442,7 @@ public final class AtlasServer {
         BlockState state = e.getLevel().getBlockState(e.getPos());
         if (!(state.getBlock() instanceof LecternBlock) || !state.getValue(LecternBlock.HAS_BOOK)) return;
         if (!(e.getLevel().getBlockEntity(e.getPos()) instanceof LecternBlockEntity lectern)
-                || !(lectern.getBook().getItem() instanceof WorldAtlasItem)) return;
+                || !(lectern.getBook().getItem() instanceof WorldAtlasItem atlasBook)) return;
         e.setCanceled(true);
         e.setCancellationResult(InteractionResult.SUCCESS);
         if (e.getLevel().isClientSide || e.getHand() != InteractionHand.MAIN_HAND
@@ -316,7 +456,7 @@ public final class AtlasServer {
             return;
         }
         e.getLevel().playSound(null, e.getPos(), SoundEvents.BOOK_PAGE_TURN, SoundSource.BLOCKS, 1f, 1f);
-        open(sp);
+        open(sp, atlasBook.admin, null);
     }
 
     /** Terra Towns' settlements, through its {@code AtlasHook}; empty without Terra Towns. */

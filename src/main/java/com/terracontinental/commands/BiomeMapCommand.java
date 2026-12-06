@@ -47,7 +47,7 @@ import java.util.concurrent.atomic.LongAdder;
 import java.util.stream.IntStream;
 
 /**
- * /continental biome_map &lt;radius&gt; &lt;step&gt; [seed [centerX centerZ]]
+ * /terracontinental biome_map &lt;radius&gt; &lt;step&gt; [seed [centerX centerZ]]
  *
  * Sweeps the live overworld generator over a grid and writes a PNG overview plus a
  * land/ocean + top-biomes report in chat.
@@ -81,7 +81,7 @@ public class BiomeMapCommand {
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(
-            Commands.literal("continental")
+            Commands.literal("terracontinental")
                 .requires(src -> src.hasPermission(2))
                 .then(mapNode("biome_map", false))
                 .then(mapNode("detail_map", true))
@@ -148,14 +148,14 @@ public class BiomeMapCommand {
         int n = (2 * radius) / step + 1;
         if ((long) n * n > MAX_CELLS) {
             source.sendFailure(Component.literal(
-                "[continental] Grid too large: " + n + "x" + n + " cells (max " + MAX_CELLS
+                "[terracontinental] Grid too large: " + n + "x" + n + " cells (max " + MAX_CELLS
                     + "). Raise step or lower radius."));
             return 0;
         }
 
         ServerLevel overworld = source.getServer().getLevel(Level.OVERWORLD);
         if (overworld == null) {
-            source.sendFailure(Component.literal("[continental] Overworld not loaded"));
+            source.sendFailure(Component.literal("[terracontinental] Overworld not loaded"));
             return 0;
         }
 
@@ -171,7 +171,7 @@ public class BiomeMapCommand {
             var key = ngc.generatorSettings().unwrapKey().orElse(null);
             if (key != null && !com.terracontinental.terrain.TerrainBase.OVERWORLD_SETTINGS.contains(key.location().toString())) {
                 source.sendFailure(Component.literal(
-                    "[continental] WARNING: this world uses '" + key.location()
+                    "[terracontinental] WARNING: this world uses '" + key.location()
                         + "' noise settings, not Terra Continental's. Its terrain applies only to"
                         + " minecraft:overworld and the TC world types, so this world is generating"
                         + " vanilla-style terrain with NO radial continents. Recreate it with a"
@@ -181,7 +181,7 @@ public class BiomeMapCommand {
 
         if (!(generator instanceof NoiseBasedChunkGenerator noiseGen)) {
             source.sendFailure(Component.literal(
-                "[continental] Overworld generator is not noise-based; cannot map it."));
+                "[terracontinental] Overworld generator is not noise-based; cannot map it."));
             return 0;
         }
 
@@ -194,7 +194,7 @@ public class BiomeMapCommand {
             var holder = overworld.registryAccess().registryOrThrow(Registries.NOISE_SETTINGS)
                 .getHolder(ResourceKey.create(Registries.NOISE_SETTINGS, settingsId));
             if (holder.isEmpty()) {
-                source.sendFailure(Component.literal("[continental] No noise settings " + settingsId));
+                source.sendFailure(Component.literal("[terracontinental] No noise settings " + settingsId));
                 return 0;
             }
             settings = holder.get().value();
@@ -207,7 +207,7 @@ public class BiomeMapCommand {
         MinecraftServer server = source.getServer();
 
         source.sendSuccess(() -> Component.literal(
-            "[continental] Sampling " + n + "x" + n + " (" + (n * n) + " columns) over "
+            "[terracontinental] Sampling " + n + "x" + n + " (" + (n * n) + " columns) over "
                 + (2 * radius) + " blocks, step " + step + ", seed " + seedUsed
                 + ". Running in the background — the game stays playable; you'll get progress here."),
             false);
@@ -268,7 +268,7 @@ public class BiomeMapCommand {
                     int pct = 100 * done / n;
                     long secs = (System.currentTimeMillis() - t0) / 1000;
                     server.execute(() -> source.sendSuccess(() -> Component.literal(
-                        "[continental] " + pct + "% (" + secs + "s elapsed)"), false));
+                        "[terracontinental] " + pct + "% (" + secs + "s elapsed)"), false));
                 }
             });
 
@@ -316,7 +316,7 @@ public class BiomeMapCommand {
                     new GsonBuilder().create().toJson(meta));
             } catch (Exception e) {
                 server.execute(() -> source.sendFailure(Component.literal(
-                    "[continental] Export failed: " + e.getMessage())));
+                    "[terracontinental] Export failed: " + e.getMessage())));
                 return;
             }
 
@@ -324,7 +324,7 @@ public class BiomeMapCommand {
             double oceanPct = 100.0 * oceanCells.sum() / total;
             server.execute(() -> {
                 source.sendSuccess(() -> Component.literal(
-                    "[continental] Wrote " + n + "x" + n + " map to " + out.getFileName()
+                    "[terracontinental] Wrote " + n + "x" + n + " map to " + out.getFileName()
                         + " in " + (elapsed / 1000) + "s. Ocean ~" + String.format("%.1f", oceanPct)
                         + "%, land ~" + String.format("%.1f", 100.0 - oceanPct) + "%."), false);
                 counts.entrySet().stream()
@@ -336,7 +336,7 @@ public class BiomeMapCommand {
                             "  " + String.format("%5.1f%%  ", pct) + e.getKey()), false);
                     });
                 source.sendSuccess(() -> Component.literal(
-                    "[continental] " + counts.size() + " distinct biomes in view."), false);
+                    "[terracontinental] " + counts.size() + " distinct biomes in view."), false);
             });
         }, Util.backgroundExecutor());
 

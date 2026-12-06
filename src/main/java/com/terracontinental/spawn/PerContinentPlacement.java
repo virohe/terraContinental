@@ -45,7 +45,7 @@ import java.util.Set;
  *
  * <p>Continents are those of the world's radial falloff ({@link RadialFalloffFunction#continents});
  * the spawn continent is the village planner's land, each other continent the ground proportionally
- * nearest its centre (as /continental villages divides them). Same seed, same sites.</p>
+ * nearest its centre (as /terracontinental villages divides them). Same seed, same sites.</p>
  */
 public final class PerContinentPlacement extends StructurePlacement {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -65,7 +65,7 @@ public final class PerContinentPlacement extends StructurePlacement {
     private static final int SITE_GAP = 2500;
     /** Random spots tried per continent before it settles for fewer sites. */
     private static final int ATTEMPTS = 4000;
-    /** As /continental villages: land belongs to a continent out to this many of its radii. */
+    /** As /terracontinental villages: land belongs to a continent out to this many of its radii. */
     private static final double MARGIN = 2.0;
 
     private final HolderSet<Biome> biomes;

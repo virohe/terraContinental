@@ -96,14 +96,17 @@ public class TerraContinental {
             PLACEMENT_TYPES.register("per_continent", () -> () -> com.terracontinental.spawn.PerContinentPlacement.CODEC);
 
     public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(MOD_ID);
-    /** The World Atlas: the whole world's continents, for admins (/continental world-map). */
+    /** The World Atlas: the whole world's continents, for admins (/terracontinental world-atlas). */
     public static final net.neoforged.neoforge.registries.DeferredItem<com.terracontinental.atlas.WorldAtlasItem> WORLD_ATLAS =
-            ITEMS.register("world_atlas", com.terracontinental.atlas.WorldAtlasItem::new);
+            ITEMS.register("world_atlas", () -> new com.terracontinental.atlas.WorldAtlasItem(false));
+    /** The Admin Atlas: the World Atlas plus every village and hamlet, teleports and map layers (/terracontinental admin-atlas). */
+    public static final net.neoforged.neoforge.registries.DeferredItem<com.terracontinental.atlas.WorldAtlasItem> ADMIN_ATLAS =
+            ITEMS.register("admin_atlas", () -> new com.terracontinental.atlas.WorldAtlasItem(true));
 
     public TerraContinental(IEventBus modEventBus, ModContainer modContainer) {
         ITEMS.register(modEventBus);
         modEventBus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent e) -> {
-            var r = e.registrar("2").optional();
+            var r = e.registrar("3").optional();
             boolean client = net.neoforged.fml.loading.FMLEnvironment.dist.isClient();
             r.playToClient(com.terracontinental.atlas.WorldMapPayload.TYPE, com.terracontinental.atlas.WorldMapPayload.CODEC,
                     (payload, ctx) -> ctx.enqueueWork(() -> {
@@ -116,6 +119,14 @@ public class TerraContinental {
             r.playToClient(com.terracontinental.atlas.ContinentDetailPayload.TYPE, com.terracontinental.atlas.ContinentDetailPayload.CODEC,
                     (payload, ctx) -> ctx.enqueueWork(() -> {
                         if (client) com.terracontinental.client.WorldMapClient.detail(payload);
+                    }));
+            r.playToClient(com.terracontinental.atlas.AtlasVillagesPayload.TYPE, com.terracontinental.atlas.AtlasVillagesPayload.CODEC,
+                    (payload, ctx) -> ctx.enqueueWork(() -> {
+                        if (client) com.terracontinental.client.WorldMapClient.villages(payload);
+                    }));
+            r.playToClient(com.terracontinental.atlas.AtlasLayerPayload.TYPE, com.terracontinental.atlas.AtlasLayerPayload.CODEC,
+                    (payload, ctx) -> ctx.enqueueWork(() -> {
+                        if (client) com.terracontinental.client.WorldMapClient.layer(payload);
                     }));
             r.playToServer(com.terracontinental.atlas.AtlasStatus.Action.TYPE, com.terracontinental.atlas.AtlasStatus.Action.CODEC,
                     (payload, ctx) -> ctx.enqueueWork(() -> com.terracontinental.atlas.AtlasServer.handle(payload, ctx)));

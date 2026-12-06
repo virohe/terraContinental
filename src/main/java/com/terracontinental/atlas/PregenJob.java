@@ -21,7 +21,7 @@ import java.util.BitSet;
 import java.util.Comparator;
 
 /**
- * Generates every chunk of a {@link PregenMask}: the engine behind /continental pregenerate.
+ * Generates every chunk of a {@link PregenMask}: the engine behind /terracontinental pregenerate.
  *
  * <p>Chunky can't be used: with Distant Horizons it crashes single-player on world load, and the
  * command must work in game as well as on a server. This does what Chunky does: hold a ticket on

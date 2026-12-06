@@ -53,6 +53,9 @@ public final class AtlasBookScreen extends Screen {
     private static final ResourceLocation BOOK = ResourceLocation.withDefaultNamespace("textures/gui/book.png");
     private static final ResourceLocation WORLD_TEX = ResourceLocation.fromNamespaceAndPath("terra_continental", "atlas_world");
     private static final ResourceLocation DETAIL_TEX = ResourceLocation.fromNamespaceAndPath("terra_continental", "atlas_detail");
+    private static final ResourceLocation LAYER_TEX = ResourceLocation.fromNamespaceAndPath("terra_continental", "atlas_layer");
+    /** The admin atlas's map layers, in switch order. */
+    private static final List<String> LAYER_KINDS = List.of("default", "climate", "biome");
 
     // The page in book.png: u 20..166 from the spine outward, v 0..182. Text area as in vanilla's reader.
     private static final int PAGE_U0 = 20, PAGE_W = 146, PAGE_H = 182, IN_X0 = 16, IN_X1 = 134, IN_Y0 = 14, IN_Y1 = 166;
@@ -72,10 +75,29 @@ public final class AtlasBookScreen extends Screen {
     private AtlasStatus status;
 
     private int spread;
-    private boolean villagesOpen;
+    private boolean villagesOpen, hamletsOpen;
     private int villageScroll;
+    /** The open confirmation: a continent key to pregenerate, or {@link #TP} for a teleport. */
     @org.jetbrains.annotations.Nullable
     private String popup;
+    private static final String TP = "\u0000tp";
+    private int tpX, tpZ;
+    private String tpLabel = "";
+
+    /** The Admin Atlas: every settlement listed, teleports, map layers. */
+    private final boolean admin;
+    /** Generated villages per continent key, from the admin search; absent until it answers. */
+    private final Map<String, List<WorldMapPayload.Village>> generated = new HashMap<>();
+    private final java.util.Set<String> askedVillages = new java.util.HashSet<>();
+    /** The map layer shown on continent pages (admin), and the layers that have arrived by "key|kind". */
+    private String layerKind = "default";
+    private final Map<String, Layer> layers = new HashMap<>();
+    private final java.util.Set<String> askedLayers = new java.util.HashSet<>();
+    private DynamicTexture layerTexture;
+    private String layerOn;
+
+    private record Layer(com.terracontinental.atlas.AtlasLayerPayload p, byte[] raw) {
+    }
 
     // Geometry, set in init().
     private float s, cx, top;
@@ -114,6 +136,7 @@ public final class AtlasBookScreen extends Screen {
         this.heights = u[0];
         this.owners = u[1];
         this.status = data.status();
+        this.admin = data.admin();
         for (int i = 0; i < data.continents().size(); i++) order.add(i);
         order.sort(Comparator.comparing(i -> data.continents().get(i).name(), String.CASE_INSENSITIVE_ORDER));
         double cellKm2 = (double) data.step() * data.step() / 1e6;
@@ -137,6 +160,15 @@ public final class AtlasBookScreen extends Screen {
     void status(AtlasStatus st) {
         this.status = st;
         if (popup != null && st.job() != null && st.job().key().equals(popup)) closePopup();
+    }
+
+    void villages(com.terracontinental.atlas.AtlasVillagesPayload p) {
+        generated.put(p.key(), p.villages());
+    }
+
+    void layer(com.terracontinental.atlas.AtlasLayerPayload p) {
+        layers.put(p.key() + "|" + p.layer(), new Layer(p, p.unpack()));
+        layerOn = null;
     }
 
     void detail(ContinentDetailPayload p) {
@@ -199,7 +231,25 @@ public final class AtlasBookScreen extends Screen {
         villageScroll = 0;
         hovered = -1;
         updateWidgets();
-        if (spread > 0) askDetail(continentKey());
+        if (spread > 0) {
+            askDetail(continentKey());
+            askAdmin(continentKey());
+        }
+    }
+
+    /** On the admin atlas, a continent page also asks for its generated villages and the chosen layer. */
+    private void askAdmin(String key) {
+        if (!admin) return;
+        if (askedVillages.add(key)) PacketDistributor.sendToServer(new AtlasStatus.Action("villages", key));
+        if (!"default".equals(layerKind) && askedLayers.add(key + "|" + layerKind)) {
+            PacketDistributor.sendToServer(new AtlasStatus.Action("layer", key + "|" + layerKind));
+        }
+    }
+
+    private void setLayer(String kind) {
+        layerKind = kind;
+        layerOn = null;
+        if (spread > 0) askAdmin(continentKey());
     }
 
     private void turnWithSound(int to) {
@@ -367,6 +417,115 @@ public final class AtlasBookScreen extends Screen {
         return 0xFF000000 | r << 16 | g << 8 | b;
     }
 
+    /** Paints an admin layer, shaded with the page's heights; sea keeps its colour on the climate layer. */
+    private void paintLayer(Layer l, Detail d) {
+        String key = l.p.key() + "|" + l.p.layer();
+        if (key.equals(layerOn) && layerTexture != null) return;
+        var tm = Minecraft.getInstance().getTextureManager();
+        if (layerTexture != null) tm.release(LAYER_TEX);
+        var p = l.p;
+        int nx = p.nx(), nz = p.nz(), nn = nx * nz, sea = data.sea();
+        layerTexture = new DynamicTexture(nx, nz, false);
+        tm.register(LAYER_TEX, layerTexture);
+        NativeImage img = layerTexture.getPixels();
+        boolean climate = "climate".equals(p.layer());
+        double k = 0.0075 * Math.sqrt(512.0 / d.p.step());
+        int[] colors = new int[p.names().size()];
+        for (int i = 0; i < colors.length; i++) colors[i] = biomeColor(p.names().get(i));
+        for (int i = 0; i < nn; i++) {
+            int x = i % nx, z = i / nx;
+            int di = detailIndex(d, p.ox() + x * p.step(), p.oz() + z * p.step());
+            int o = d.o[di];
+            int argb;
+            if (climate) {
+                argb = o == 0 ? WorldPlan.color(true, d.h[di], sea)
+                        : climateColor(com.terracontinental.atlas.AtlasLayerPayload.climateValue(l.raw[i]), com.terracontinental.atlas.AtlasLayerPayload.climateValue(l.raw[nn + i]));
+            } else {
+                int idx = l.raw[i] & 0xFF;
+                argb = idx < colors.length ? colors[idx] : 0xFF808080;
+            }
+            if (o != 0) {
+                int dx = di % d.p.nx(), dz = di / d.p.nx();
+                int hn = dz > 0 && dx > 0 ? d.h[di - d.p.nx() - 1] : d.h[di];
+                argb = scaleRgb(argb, Mth.clamp(1.0 + (d.h[di] - hn) * k, 0.7, 1.3));
+                if (o == 2) argb = scaleRgb(argb, 0.75);
+            }
+            if (img != null) img.setPixelRGBA(x, z, abgr(argb));
+        }
+        layerTexture.upload();
+        layerOn = key;
+    }
+
+    private static int detailIndex(Detail d, double bx, double bz) {
+        var p = d.p;
+        int ix = Mth.clamp((int) Math.round((bx - p.ox()) / p.step()), 0, p.nx() - 1);
+        int iz = Mth.clamp((int) Math.round((bz - p.oz()) / p.step()), 0, p.nz() - 1);
+        return iz * p.nx() + ix;
+    }
+
+    /** The layer's reading under the cursor: the biome's name, or the climate's two values. */
+    @org.jetbrains.annotations.Nullable
+    private Component layerTip(double wx, double wz) {
+        if (!admin || spread == 0 || "default".equals(layerKind)) return null;
+        Layer l = layers.get(continentKey() + "|" + layerKind);
+        if (l == null) return null;
+        var p = l.p;
+        int ix = (int) Math.round((wx - p.ox()) / p.step()), iz = (int) Math.round((wz - p.oz()) / p.step());
+        if (ix < 0 || iz < 0 || ix >= p.nx() || iz >= p.nz()) return null;
+        int i = iz * p.nx() + ix;
+        if ("climate".equals(p.layer())) {
+            return Component.literal(String.format(Locale.ROOT, "Temperature %.2f · moisture %.2f",
+                    com.terracontinental.atlas.AtlasLayerPayload.climateValue(l.raw[i]), com.terracontinental.atlas.AtlasLayerPayload.climateValue(l.raw[p.nx() * p.nz() + i]))).withColor(0xFFE0C080);
+        }
+        int idx = l.raw[i] & 0xFF;
+        if (idx >= p.names().size()) return null;
+        ResourceLocation id = ResourceLocation.tryParse(p.names().get(idx));
+        return id == null ? Component.literal(p.names().get(idx)).withColor(0xFFE0C080)
+                : Component.translatable("biome." + id.getNamespace() + "." + id.getPath()).withColor(0xFFE0C080);
+    }
+
+    /**
+     * Temperature across, moisture up: cold and dry pale grey, cold and wet blue, hot and dry sand,
+     * hot and wet deep green; the noise router's -1..1 bands spread over the corners.
+     */
+    static int climateColor(double t, double v) {
+        double a = Mth.clamp((t + 1) / 2, 0, 1), b = Mth.clamp((v + 1) / 2, 0, 1);
+        int[] c00 = {0xE4, 0xE6, 0xEA}, c01 = {0x4F, 0x78, 0xB0}, c10 = {0xD9, 0xA4, 0x41}, c11 = {0x2E, 0x7D, 0x32};
+        int r = 0xFF000000;
+        for (int ch = 0; ch < 3; ch++) {
+            double top = c00[ch] * (1 - a) + c10[ch] * a, bottom = c01[ch] * (1 - a) + c11[ch] * a;
+            r |= ((int) Math.round(top * (1 - b) + bottom * b) & 0xFF) << (16 - 8 * ch);
+        }
+        return r;
+    }
+
+    /** A steady colour per biome id: water blues for oceans and rivers, sand for beaches, else a hue from the id. */
+    static int biomeColor(String id) {
+        int hash = id.hashCode() * 0x9E3779B1;
+        double jitter = ((hash >>> 8) & 0xFF) / 255.0;
+        if (id.contains("ocean") || id.contains("sea")) return hsv(0.58 + 0.04 * jitter, 0.55, 0.45 + 0.3 * jitter);
+        if (id.contains("river")) return hsv(0.55, 0.45, 0.85);
+        if (id.contains("beach") || id.contains("shore")) return hsv(0.12, 0.35, 0.9);
+        double hue = ((hash >>> 16) & 0xFFFF) / 65536.0;
+        return hsv(hue, 0.45 + 0.25 * jitter, 0.7 + 0.2 * (1 - jitter));
+    }
+
+    private static int hsv(double h, double s, double v) {
+        h = (h % 1 + 1) % 1;
+        int i = (int) (h * 6);
+        double f = h * 6 - i, p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s);
+        double r, g, b;
+        switch (i % 6) {
+            case 0 -> { r = v; g = t; b = p; }
+            case 1 -> { r = q; g = v; b = p; }
+            case 2 -> { r = p; g = v; b = t; }
+            case 3 -> { r = p; g = q; b = v; }
+            case 4 -> { r = t; g = p; b = v; }
+            default -> { r = v; g = p; b = q; }
+        }
+        return 0xFF000000 | (int) (r * 255) << 16 | (int) (g * 255) << 8 | (int) (b * 255);
+    }
+
     /** A textured quad at float coordinates; swapping u0 and u1 mirrors it. */
     private static void quad(GuiGraphics g, ResourceLocation tex, float x0, float y0, float x1, float y1,
                              float u0, float v0, float u1, float v1) {
@@ -430,6 +589,17 @@ public final class AtlasBookScreen extends Screen {
             float ax = (float) toScreenX(p.ox() - p.step() / 2.0), az = (float) toScreenZ(p.oz() - p.step() / 2.0);
             float bx = (float) toScreenX(p.ox() + (p.nx() - 0.5) * p.step()), bz = (float) toScreenZ(p.oz() + (p.nz() - 0.5) * p.step());
             quad(g, DETAIL_TEX, ax, az, bx, bz, 0, 0, 1, 1);
+            Layer layer = admin && !"default".equals(layerKind) ? layers.get(continentKey() + "|" + layerKind) : null;
+            if (layer != null) {
+                paintLayer(layer, d);
+                var lp = layer.p;
+                quad(g, LAYER_TEX, (float) toScreenX(lp.ox() - lp.step() / 2.0), (float) toScreenZ(lp.oz() - lp.step() / 2.0),
+                        (float) toScreenX(lp.ox() + (lp.nx() - 0.5) * lp.step()), (float) toScreenZ(lp.oz() + (lp.nz() - 0.5) * lp.step()),
+                        0, 0, 1, 1);
+            } else if (admin && !"default".equals(layerKind)) {
+                String wait = "Drawing the " + layerKind + " map...";
+                g.drawString(font, wait, (x0 + x1) / 2 - font.width(wait) / 2, y1 - 12, PAPER, true);
+            }
         }
         List<Component> tip = null;
         if (spread == 0) {
@@ -450,15 +620,18 @@ public final class AtlasBookScreen extends Screen {
             String wait = "Drawing the map...";
             g.drawString(font, wait, (x0 + x1) / 2 - font.width(wait) / 2, y1 - 12, PAPER, true);
         }
-        // Village markers while the tracker is open.
-        if (spread > 0 && villagesOpen) {
-            for (WorldMapPayload.Village v : villages(c)) {
+        // Settlement markers for the lists that are open.
+        if (spread > 0 && (villagesOpen || hamletsOpen)) {
+            List<WorldMapPayload.Village> shown = new ArrayList<>();
+            if (villagesOpen) shown.addAll(listed(c, false));
+            if (hamletsOpen) shown.addAll(listed(c, true));
+            for (WorldMapPayload.Village v : shown) {
                 int vx = (int) toScreenX(v.x()), vz = (int) toScreenZ(v.z());
                 g.fill(vx - 3, vz - 3, vx + 3, vz + 3, 0xFF000000);
-                g.fill(vx - 2, vz - 2, vx + 2, vz + 2, tierColor(v.tier()));
+                g.fill(vx - 2, vz - 2, vx + 2, vz + 2, tierColor(v));
                 if (inMap(mouseX, mouseY) && Math.abs(mouseX - vx) <= 3 && Math.abs(mouseY - vz) <= 3) {
                     tip = new ArrayList<>(List.of(Component.literal(villageName(v)),
-                            Component.literal(tierName(v.tier()) + (v.gymCleared() ? ", gym beaten" : "")).withColor(0xFFAAAAAA),
+                            Component.literal(kindName(v) + (v.gymCleared() ? ", gym beaten" : "")).withColor(0xFFAAAAAA),
                             Component.literal(v.x() + ", " + v.z()).withColor(0xFFAAAAAA)));
                 }
             }
@@ -491,8 +664,11 @@ public final class AtlasBookScreen extends Screen {
                     : data.continents().get(owner - 1).name();
             tip = new ArrayList<>();
             tip.add(Component.literal(what));
+            Component layerLine = layerTip(wx, wz);
+            if (layerLine != null) tip.add(layerLine);
             if (spread == 0 && hovered >= 0) tip.add(Component.literal("Click to turn to it").withColor(0xFFAAAAAA));
             tip.add(Component.literal(String.format(Locale.ROOT, "%d, %d", Math.round(wx), Math.round(wz))).withColor(0xFFAAAAAA));
+            if (admin) tip.add(Component.literal("Right-click to teleport here").withColor(0xFFAAAAAA));
         } else if (spread == 0 && !overviewHover) {
             hovered = -1;
         }
@@ -608,39 +784,80 @@ public final class AtlasBookScreen extends Screen {
         }
         y += 4;
 
-        // Village tracker.
-        List<WorldMapPayload.Village> all = villagesAll(continent());
-        List<WorldMapPayload.Village> found = villages(continent());
-        String head = (villagesOpen ? "▾ " : "▸ ") + "Villages: " + found.size()
-                + (all.size() > found.size() ? " of " + all.size() : "") + " found";
-        link(g, head, x, y, mx, my, LINK, 0, k -> {
-            villagesOpen = !villagesOpen;
-            villageScroll = 0;
-        });
-        y += LINE + 2;
-        if (!villagesOpen) return;
-        int listTop = y, listBottom = (int) y1() - FOOTER;
-        if (found.isEmpty()) {
-            g.drawString(font, "None found yet", x, y, MUTED, false);
-            return;
-        }
-        int rowH = 2 * LINE + 2;
-        int maxScroll = Math.max(0, found.size() * rowH - (listBottom - listTop));
-        villageScroll = Mth.clamp(villageScroll, 0, maxScroll);
-        g.enableScissor(x, listTop, right, listBottom);
-        int vy = listTop - villageScroll;
-        for (WorldMapPayload.Village v : found) {
-            if (vy + rowH >= listTop && vy <= listBottom) {
-                g.fill(x, vy + 2, x + 5, vy + 7, tierColor(v.tier()));
-                boolean over = mx >= x && mx < right && my >= vy && my < vy + rowH && my >= listTop && my < listBottom;
-                g.drawString(font, font.plainSubstrByWidth(villageName(v), right - x - 8), x + 8, vy, over ? LINK_HOVER : INK, false);
-                String sub = v.x() + ", " + v.z() + " · " + tierName(v.tier()) + (v.gymCleared() ? " · gym ✔" : "");
-                g.drawString(font, font.plainSubstrByWidth(sub, right - x - 8), x + 8, vy + LINE, MUTED, false);
-                if (my >= listTop && my < listBottom) {
-                    links.add(new Link(x, Math.max(vy, listTop), right, Math.min(vy + rowH, listBottom), () -> centreOn(v.x(), v.z())));
+        // The admin atlas's map layer switch.
+        if (admin) {
+            g.drawString(font, "Map", x, y, MUTED, false);
+            int lx = x + font.width("Map") + 6;
+            for (String k : LAYER_KINDS) {
+                String label = Character.toUpperCase(k.charAt(0)) + k.substring(1);
+                if (k.equals(layerKind)) {
+                    g.drawString(font, label, lx, y, INK, false);
+                    g.fill(lx, y + 9, lx + font.width(label), y + 10, INK);
+                    lx += font.width(label) + 6;
+                } else {
+                    lx += link(g, label, lx, y, mx, my, LINK, 0, i -> setLayer(k)) + 6;
                 }
             }
-            vy += rowH;
+            y += LINE + 4;
+        }
+
+        // Settlements: villages and hamlets in lists of their own (user, 2026-12-06), one scroll.
+        int c = continent();
+        int listTop = y, listBottom = (int) y1() - FOOTER;
+        List<Object> rows = new ArrayList<>(); // a String[] header {text, which} or a Village
+        for (boolean hamlets : new boolean[]{false, true}) {
+            List<WorldMapPayload.Village> shown = listed(c, hamlets);
+            boolean open = hamlets ? hamletsOpen : villagesOpen;
+            String noun = hamlets ? "Hamlets" : "Villages";
+            String count;
+            if (admin) {
+                count = noun + ": " + shown.size() + (!hamlets && !generated.containsKey(continentKey()) ? " (searching...)" : "");
+            } else {
+                int all = everyTown(c, hamlets).size();
+                count = noun + ": " + shown.size() + (all > shown.size() ? " of " + all : "") + " found";
+            }
+            rows.add(new String[]{(open ? "▾ " : "▸ ") + count, hamlets ? "h" : "v"});
+            if (open && shown.isEmpty()) rows.add(admin ? "None" : "None found yet");
+            if (open) rows.addAll(shown);
+        }
+        int headH = LINE + 2, rowH = 2 * LINE + 2;
+        int total = 0;
+        for (Object r : rows) total += r instanceof WorldMapPayload.Village ? rowH : headH;
+        int maxScroll = Math.max(0, total - (listBottom - listTop));
+        villageScroll = Mth.clamp(villageScroll, 0, maxScroll);
+        g.enableScissor(x, listTop, right + 6, listBottom);
+        int vy = listTop - villageScroll;
+        boolean inList = my >= listTop && my < listBottom;
+        for (Object r : rows) {
+            int h = r instanceof WorldMapPayload.Village ? rowH : headH;
+            if (vy + h >= listTop && vy <= listBottom) {
+                if (r instanceof String[] head) {
+                    boolean hamlets = "h".equals(head[1]);
+                    if (inList) {
+                        link(g, head[0], x, vy, mx, my, LINK, 0, k -> {
+                            if (hamlets) hamletsOpen = !hamletsOpen;
+                            else villagesOpen = !villagesOpen;
+                        });
+                    } else {
+                        g.drawString(font, head[0], x, vy, LINK, false);
+                    }
+                } else if (r instanceof String note) {
+                    g.drawString(font, note, x + 8, vy, MUTED, false);
+                } else if (r instanceof WorldMapPayload.Village v) {
+                    g.fill(x, vy + 2, x + 5, vy + 7, tierColor(v));
+                    boolean over = mx >= x && mx < right && my >= vy && my < vy + rowH && inList;
+                    g.drawString(font, font.plainSubstrByWidth(villageName(v), right - x - 8), x + 8, vy, over ? LINK_HOVER : INK, false);
+                    String sub = v.x() + ", " + v.z() + " · " + kindName(v) + (v.gymCleared() ? " · gym ✔" : "");
+                    g.drawString(font, font.plainSubstrByWidth(sub, right - x - 8), x + 8, vy + LINE, MUTED, false);
+                    if (inList) {
+                        links.add(new Link(x, Math.max(vy, listTop), right, Math.min(vy + rowH, listBottom), () -> {
+                            centreOn(v.x(), v.z());
+                            if (admin) openTeleport(v.x(), v.z(), villageName(v));
+                        }));
+                    }
+                }
+            }
+            vy += h;
         }
         g.disableScissor();
         if (maxScroll > 0) {
@@ -658,29 +875,70 @@ public final class AtlasBookScreen extends Screen {
         clampView();
     }
 
-    private List<WorldMapPayload.Village> villagesAll(int c) {
+    /** Terra Towns' settlements on continent c, hamlets or the rest. */
+    private List<WorldMapPayload.Village> everyTown(int c, boolean hamlets) {
         List<WorldMapPayload.Village> out = new ArrayList<>();
-        for (WorldMapPayload.Village v : data.villages()) if (v.continent() == c) out.add(v);
+        for (WorldMapPayload.Village v : data.villages()) if (v.continent() == c && v.hamlet() == hamlets) out.add(v);
         return out;
     }
 
-    private List<WorldMapPayload.Village> villages(int c) {
+    /**
+     * What a list shows: on the World Atlas the discovered settlements; on the Admin Atlas every
+     * settlement, and with the villages every village the world generates there.
+     */
+    private List<WorldMapPayload.Village> listed(int c, boolean hamlets) {
         List<WorldMapPayload.Village> out = new ArrayList<>();
-        for (WorldMapPayload.Village v : villagesAll(c)) if (v.discovered()) out.add(v);
+        for (WorldMapPayload.Village v : everyTown(c, hamlets)) if (admin || v.discovered()) out.add(v);
+        if (admin && !hamlets && c >= 0) out.addAll(generated.getOrDefault(data.continents().get(c).key(), List.of()));
         out.sort(Comparator.comparing(this::villageName, String.CASE_INSENSITIVE_ORDER));
         return out;
     }
 
+    /** For {@link SmokeTest}: the discovered settlements of both kinds, and all of them. */
+    private List<WorldMapPayload.Village> villages(int c) {
+        List<WorldMapPayload.Village> out = new ArrayList<>(listed(c, false));
+        out.addAll(listed(c, true));
+        return out;
+    }
+
+    private List<WorldMapPayload.Village> villagesAll(int c) {
+        List<WorldMapPayload.Village> out = new ArrayList<>(everyTown(c, false));
+        out.addAll(everyTown(c, true));
+        return out;
+    }
+
     private String villageName(WorldMapPayload.Village v) {
+        if (!v.kind().isEmpty()) return structureName(v.kind());
         return v.name().isEmpty() ? "Unnamed " + tierName(v.tier()).toLowerCase(Locale.ROOT) : v.name();
+    }
+
+    /** "minecraft:village_plains" reads "Plains village"; a mod's village names its mod. */
+    static String structureName(String id) {
+        int colon = id.indexOf(':');
+        String ns = colon < 0 ? "minecraft" : id.substring(0, colon);
+        String path = id.substring(colon + 1);
+        path = path.substring(path.lastIndexOf('/') + 1).replace("village_", "").replace("_village", "").replace('_', ' ').trim();
+        if (path.isEmpty() || path.equals("village")) path = "";
+        String name = (path.isEmpty() ? "Village" : Character.toUpperCase(path.charAt(0)) + path.substring(1) + " village");
+        String mod = switch (ns) {
+            case "minecraft" -> "";
+            case "biomeswevegone" -> "BWG";
+            default -> ns;
+        };
+        return mod.isEmpty() ? name : name + " (" + mod + ")";
+    }
+
+    private static String kindName(WorldMapPayload.Village v) {
+        return v.kind().isEmpty() ? tierName(v.tier()) : "Not yet settled";
     }
 
     private static String tierName(String tier) {
         return tier.isEmpty() ? "?" : Character.toUpperCase(tier.charAt(0)) + tier.substring(1);
     }
 
-    private static int tierColor(String tier) {
-        return switch (tier) {
+    private static int tierColor(WorldMapPayload.Village v) {
+        if (!v.kind().isEmpty()) return 0xFF9E9E9E;
+        return switch (v.tier()) {
             case "hamlet" -> 0xFFB08A50;
             case "town" -> 0xFF3F7FD0;
             case "city" -> 0xFFB050D0;
@@ -712,12 +970,26 @@ public final class AtlasBookScreen extends Screen {
         updateWidgets();
     }
 
+    /** The admin atlas's teleport question. */
+    private void openTeleport(int x, int z, String label) {
+        tpX = x;
+        tpZ = z;
+        tpLabel = label;
+        openPopup(TP);
+    }
+
     private void closePopup() {
         popup = null;
         updateWidgets();
     }
 
     private void confirmPregen() {
+        if (TP.equals(popup)) {
+            send("tp", tpX + " " + tpZ);
+            closePopup();
+            onClose();
+            return;
+        }
         if (popup != null) send("start", popup);
         closePopup();
     }
@@ -747,6 +1019,11 @@ public final class AtlasBookScreen extends Screen {
     private String estimateKey;
 
     private void renderPopup(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        if (TP.equals(popup)) {
+            renderPanel(g, mouseX, mouseY, partialTick, "Teleport there?",
+                    new String[]{tpLabel, tpX + ", " + tpZ, "(the ground there is generated if it isn't yet)"});
+            return;
+        }
         int c = -1;
         for (int i = 0; i < data.continents().size(); i++) if (data.continents().get(i).key().equals(popup)) c = i;
         if (c < 0) {
@@ -768,6 +1045,11 @@ public final class AtlasBookScreen extends Screen {
                         dh ? String.format(Locale.ROOT, " + %.1f GB of LODs", lodGb) : ""),
                 String.format(Locale.ROOT, "Time: about %s at %.0f chunks/s", duration(secs), status.cps()),
                 status.measured() ? "(the rate this world's last pregen ran at)" : "(a typical rate)"};
+        renderPanel(g, mouseX, mouseY, partialTick, title, lines);
+    }
+
+    /** A confirmation panel: a title, lines (the last one muted), and Confirm / Cancel. */
+    private void renderPanel(GuiGraphics g, int mouseX, int mouseY, float partialTick, String title, String[] lines) {
         int w = font.width(Component.literal(title).withStyle(st -> st.withBold(true)));
         for (String l : lines) w = Math.max(w, font.width(l));
         w = Math.max(w + 16, 2 * 70 + 24);
@@ -801,6 +1083,11 @@ public final class AtlasBookScreen extends Screen {
             return confirm.mouseClicked(mx, my, button) || cancel.mouseClicked(mx, my, button) || true;
         }
         if (super.mouseClicked(mx, my, button)) return true;
+        if (button == 1 && admin && inMap(mx, my)) {
+            int x = (int) Math.round(toWorldX(mx)), z = (int) Math.round(toWorldZ(my));
+            openTeleport(x, z, "This spot on the map");
+            return true;
+        }
         if (button == 0) {
             for (Link l : List.copyOf(links)) {
                 if (mx >= l.x0 && mx < l.x1 && my >= l.y0 && my < l.y1) {
@@ -857,7 +1144,7 @@ public final class AtlasBookScreen extends Screen {
             clampView();
             return true;
         }
-        if (spread > 0 && villagesOpen && mx >= rx0() && mx < rx1()) {
+        if (spread > 0 && (villagesOpen || hamletsOpen) && mx >= rx0() && mx < rx1()) {
             villageScroll -= (int) (sy * LINE * 2);
             return true;
         }
@@ -915,8 +1202,10 @@ public final class AtlasBookScreen extends Screen {
         var tm = Minecraft.getInstance().getTextureManager();
         tm.release(WORLD_TEX);
         if (detailTexture != null) tm.release(DETAIL_TEX);
+        if (layerTexture != null) tm.release(LAYER_TEX);
         worldTexture = null;
         detailTexture = null;
+        layerTexture = null;
     }
 
     // -- helpers ----------------------------------------------------------------------------------
@@ -932,16 +1221,43 @@ public final class AtlasBookScreen extends Screen {
             }
             case "villages" -> {
                 villagesOpen = true;
+                hamletsOpen = true;
                 return villages(continent()).size() + " found of " + villagesAll(continent()).size()
                         + "; detail map " + (details.containsKey(continentKey()) ? "arrived" : "missing");
+            }
+            case "lists" -> {
+                int c = continent();
+                return String.format(Locale.ROOT, "villages %d (%d generated, search %s), hamlets %d",
+                        listed(c, false).size(), generated.getOrDefault(continentKey(), List.of()).size(),
+                        generated.containsKey(continentKey()) ? "answered" : "pending", listed(c, true).size());
+            }
+            case "layer-state" -> {
+                Layer l = layers.get(continentKey() + "|" + layerKind);
+                return layerKind + " layer " + (l == null ? "missing" : l.p.nx() + " x " + l.p.nz() + " at " + l.p.step()
+                        + " blocks, " + l.p.names().size() + " biomes " + l.p.names());
+            }
+            case "tp" -> {
+                List<WorldMapPayload.Village> all = villages(continent());
+                if (all.isEmpty()) return "nothing listed to teleport to";
+                WorldMapPayload.Village v = all.get(0);
+                openTeleport(v.x(), v.z(), villageName(v));
+                return "asked to teleport to " + villageName(v) + " at " + v.x() + ", " + v.z();
+            }
+            case "confirm" -> {
+                confirmPregen();
+                return "confirmed";
             }
             case "popup" -> {
                 openPopup(continentKey());
                 return "estimate " + estimateChunks(continent()) + " chunks at " + status.cps() + "/s";
             }
             default -> {
-                return String.format(Locale.ROOT, "%d continents (%s), %d settlements (%d found), land %.0f km2, ocean %.0f%%, job %s, scale %.2f",
-                        order.size(), order.stream().map(i -> data.continents().get(i).name()).toList(),
+                if (what.startsWith("layer:")) {
+                    setLayer(what.substring(6));
+                    return "layer " + layerKind;
+                }
+                return String.format(Locale.ROOT, "admin %s, %d continents (%s), %d settlements (%d found), land %.0f km2, ocean %.0f%%, job %s, scale %.2f",
+                        admin, order.size(), order.stream().map(i -> data.continents().get(i).name()).toList(),
                         data.villages().size(), data.villages().stream().filter(WorldMapPayload.Village::discovered).count(),
                         landKm2, oceanPct, status.job(), s);
             }

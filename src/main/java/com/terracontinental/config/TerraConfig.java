@@ -207,7 +207,7 @@ public class TerraConfig {
 
         BUILDER.push("pregen");
         PREGEN_DH_THREADS = BUILDER
-                .comment("Distant Horizons threads while a /continental pregenerate job generates its chunks. Distant Horizons builds LODs from every new chunk and competes with generation for the CPU; the job's LOD phase builds them afterwards. 0 leaves Distant Horizons' own setting alone. Default: 1")
+                .comment("Distant Horizons threads while a /terracontinental pregenerate job generates its chunks. Distant Horizons builds LODs from every new chunk and competes with generation for the CPU; the job's LOD phase builds them afterwards. 0 leaves Distant Horizons' own setting alone. Default: 1")
                 .defineInRange("distant_horizons_threads", 1, 0, 64);
         PREGEN_DH_RATIO = BUILDER
                 .comment("Share of time those Distant Horizons threads may run while the chunks generate (0.01 to 1.0). Default: 0.1")

@@ -5,6 +5,31 @@ reconstructed on 2026-09-27; everything from
 0.0.1 to 0.7.3 landed in one catch-up commit (`15597b7`) because it had not been committed as
 it happened. Earlier history is in `git log`.
 
+## 0.17.0 — 2026-12-06
+
+- **`/continental` is now `/terracontinental`**, and its `world-map` subcommand is `world-atlas`
+  (user, 2026-12-06: names that match the mod and the item). Every subcommand is otherwise the
+  same; chat lines start `[terracontinental]`. The repo's tools send the new name.
+- **Admin Atlas** (`terra_continental:admin_atlas`, `/terracontinental admin-atlas [targets]`;
+  user, 2026-12-06, TI-110): a World Atlas with the enchanted book look for checking a world
+  quickly.
+  - Every village and hamlet on a continent is listed, not just the ones found. Villages come from
+    the same search `/terracontinental villages` runs, a slice per server tick, so a large continent
+    can take a few minutes; the list says "searching..." until then.
+  - Clicking a listed settlement, or right-clicking on the map, asks whether to teleport there.
+  - A Map switch paints the continent page as Default, Climate (temperature and moisture, as
+    the noise router reads them, so Terra Climate's when it is installed) or Biome. The hover line
+    names the biome or gives the two climate values.
+  - It sits on a lectern like the World Atlas.
+- **Hamlets get their own list** (TI-109). The atlas page now has a Villages list and a Hamlets
+  list, each folding on its own, and the villages count no longer includes hamlets.
+- **The atlas shows it is working** (TI-107). While the world is charted (about 15 s the first
+  time on a new world), the atlas in the hotbar shows a cooldown sweep sized to how long the last
+  charting took.
+- **Quiet loading of saved worlds** (TI-112). Opening an existing world no longer shows "drawing
+  terrain" or "placing villages", the planner's dots or new-world warnings. When a mod update
+  made the saved plan stale and it is being redone, the map says so instead.
+
 ## 0.16.0 — 2026-12-06
 
 - **Climate hook for Terra Climate.** The router's temperature and the vegetation base now go

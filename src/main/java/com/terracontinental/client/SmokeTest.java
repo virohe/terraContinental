@@ -25,6 +25,7 @@ public final class SmokeTest {
     private static String world;
     private static boolean opened;
     private static int t = -1;
+    private static int waited;
 
     private SmokeTest() {
     }
@@ -68,6 +69,11 @@ public final class SmokeTest {
     private static void step(Minecraft mc) {
         if ("pregen".equals(System.getProperty("terra_continental.smokeMode"))) {
             PregenBench.step(mc, t);
+            return;
+        }
+        if ("admin-atlas".equals(System.getProperty("terra_continental.smokeMode"))) {
+            adminAtlasStep(mc);
+            t++;
             return;
         }
         if ("atlas".equals(System.getProperty("terra_continental.smokeMode"))) {
@@ -211,6 +217,98 @@ public final class SmokeTest {
             }
             case 1040 -> {
                 LOGGER.info("[smoke] done; quitting");
+                mc.level.disconnect();
+                mc.disconnect();
+                mc.stop();
+            }
+            default -> {
+            }
+        }
+    }
+
+    /**
+     * The Admin Atlas (-Dterra_continental.smokeMode=admin-atlas): used from the hand (the hotbar
+     * cooldown while the world is charted), the player's continent with both lists, the climate and
+     * biome layers, then a teleport to the first listed settlement. Moves the player; nothing else.
+     */
+    private static void adminAtlasStep(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        var admin = com.terracontinental.TerraContinental.ADMIN_ATLAS.get();
+        AtlasBookScreen book = mc.screen instanceof AtlasBookScreen b ? b : null;
+        switch (t) {
+            case 0 -> {
+                LOGGER.info("[smoke] in world at {}", mc.player.blockPosition());
+                if (server != null) server.execute(() -> server.getPlayerList().getPlayers()
+                        .forEach(sp -> server.getPlayerList().op(sp.getGameProfile())));
+            }
+            case 60 -> {
+                if (server != null) server.execute(() -> {
+                    ServerPlayer sp = server.getPlayerList().getPlayers().get(0);
+                    sp.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new net.minecraft.world.item.ItemStack(admin));
+                    sp.getMainHandItem().use(sp.serverLevel(), sp, net.minecraft.world.InteractionHand.MAIN_HAND);
+                    LOGGER.info("[smoke] admin atlas used; on cooldown (server): {}", sp.getCooldowns().isOnCooldown(admin));
+                });
+            }
+            case 70 -> LOGGER.info("[smoke] cooldown sweep on the client: {}", mc.player.getCooldowns().getCooldownPercent(admin, 0));
+            case 400 -> {
+                LOGGER.info("[smoke] screen with the admin atlas: {}", mc.screen == null ? null : mc.screen.getClass().getName());
+                LOGGER.info("[smoke] cooldown after the atlas opened: {}", mc.player.getCooldowns().getCooldownPercent(admin, 0));
+                if (book != null) LOGGER.info("[smoke] admin atlas: {}", book.debug("summary"));
+                shot(mc, "admin-0-world");
+            }
+            case 410 -> {
+                if (book != null) LOGGER.info("[smoke] admin atlas: {}", book.debug("here"));
+            }
+            case 700 -> shot(mc, "admin-1-continent");
+            case 710 -> {
+                if (book != null) LOGGER.info("[smoke] admin atlas: {}", book.debug("villages"));
+            }
+            case 1100 -> {
+                if (book != null) LOGGER.info("[smoke] admin atlas lists: {}", book.debug("lists"));
+                shot(mc, "admin-2-lists");
+            }
+            case 1110 -> {
+                if (book != null) LOGGER.info("[smoke] admin atlas: {}", book.debug("layer:climate"));
+            }
+            case 1700 -> {
+                if (book != null) LOGGER.info("[smoke] admin atlas: {}", book.debug("layer-state"));
+                shot(mc, "admin-3-climate");
+            }
+            case 1710 -> {
+                if (book != null) LOGGER.info("[smoke] admin atlas: {}", book.debug("layer:biome"));
+            }
+            case 2500 -> {
+                if (book != null) LOGGER.info("[smoke] admin atlas: {}", book.debug("layer-state"));
+                shot(mc, "admin-4-biome");
+            }
+            case 2510 -> {
+                if (book != null) LOGGER.info("[smoke] admin atlas: {}", book.debug("tp"));
+            }
+            case 2540 -> shot(mc, "admin-5-teleport");
+            case 2550 -> {
+                if (book != null) LOGGER.info("[smoke] admin atlas: {}", book.debug("confirm"));
+            }
+            case 2800 -> {
+                LOGGER.info("[smoke] after the teleport: player at {}, screen {}", mc.player.blockPosition(),
+                        mc.screen == null ? null : mc.screen.getClass().getName());
+                shot(mc, "admin-6-arrived");
+            }
+            case 2820 -> {
+                // -Dterra_continental.smokeCommands="cmd one;cmd two": other mods' commands to try in the same run
+                for (String cmd : System.getProperty("terra_continental.smokeCommands", "").split(";")) {
+                    if (cmd.isBlank()) continue;
+                    LOGGER.info("[smoke] running /{}", cmd.strip());
+                    mc.player.connection.sendCommand(cmd.strip());
+                }
+            }
+            case 2830 -> shot(mc, "admin-7-commands");
+            case 2840 -> {
+                if (com.terracontinental.commands.VillagesCommand.searching() && waited++ < 20 * 60 * 8) {
+                    t -= 2; // this mode steps t twice a tick: stay on this case while the village search runs (up to eight minutes)
+                    return;
+                }
+                LOGGER.info("[smoke] done; quitting (village search still running: {})",
+                        com.terracontinental.commands.VillagesCommand.searching());
                 mc.level.disconnect();
                 mc.disconnect();
                 mc.stop();

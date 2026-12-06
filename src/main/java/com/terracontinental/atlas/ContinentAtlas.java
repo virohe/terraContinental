@@ -36,7 +36,7 @@ import java.util.zip.GZIPOutputStream;
  * <p>The world is finite in practice: past {@code border_radius} the continent shaping fades the
  * continentalness to deep ocean, so a scan out to the border plus two transition widths sees all
  * the land there is. Land is the loading map's test (the biome at sea level is not an ocean), so
- * the atlas, the loading map and /continental villages agree on where the coast is.</p>
+ * the atlas, the loading map and /terracontinental villages agree on where the coast is.</p>
  *
  * <p>A <b>continent</b> is a 4-connected landmass of at least {@link #MIN_CONTINENT_KM2}; the
  * names are the Cobblemon starter regions, shuffled by the seed and handed out nearest the

@@ -11,7 +11,7 @@ import java.util.ArrayDeque;
 /**
  * The landmass under a point: 128-block lattice, land = the biome at sea level is not an ocean,
  * flood-filled from the point (rivers and lakes stay land). Read from the generator; no chunks.
- * What /continental villages searches (audit 2026-10-18: the old radius circles counted villages
+ * What /terracontinental villages searches (audit 2026-10-18: the old radius circles counted villages
  * on other islands and missed ones on long landmasses).
  */
 public final class LandMask {

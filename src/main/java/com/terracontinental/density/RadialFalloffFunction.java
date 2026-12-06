@@ -268,7 +268,7 @@ public final class RadialFalloffFunction implements DensityFunction {
     /**
      * Every continent as {x, z, radius}: the spawn continent at the origin first (steered: its core
      * lobe's radius), then the others (steered: as SpawnSteer placed them). For finding which
-     * continent a position is on (/continental villages) and for the giant massifs.
+     * continent a position is on (/terracontinental villages) and for the giant massifs.
      */
     public double[][] continents() {
         SpawnSteer.Layout l = layout();

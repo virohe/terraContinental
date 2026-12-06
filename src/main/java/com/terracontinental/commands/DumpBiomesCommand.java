@@ -38,7 +38,7 @@ public class DumpBiomesCommand {
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(
-            Commands.literal("continental")
+            Commands.literal("terracontinental")
                 .requires(src -> src.hasPermission(2))
                 .then(Commands.literal("dump_biomes")
                     .executes(DumpBiomesCommand::execute))
@@ -50,14 +50,14 @@ public class DumpBiomesCommand {
         ServerLevel overworld = source.getServer().getLevel(Level.OVERWORLD);
 
         if (overworld == null) {
-            source.sendFailure(Component.literal("[continental] Overworld not loaded"));
+            source.sendFailure(Component.literal("[terracontinental] Overworld not loaded"));
             return 0;
         }
 
         if (!(overworld.getChunkSource().getGenerator().getBiomeSource()
                 instanceof MultiNoiseBiomeSource biomeSource)) {
             source.sendFailure(Component.literal(
-                "[continental] Overworld biome source is not MultiNoiseBiomeSource — cannot dump"));
+                "[terracontinental] Overworld biome source is not MultiNoiseBiomeSource — cannot dump"));
             return 0;
         }
 
@@ -72,7 +72,7 @@ public class DumpBiomesCommand {
             paramList = result;
         } catch (Exception e) {
             source.sendFailure(Component.literal(
-                "[continental] Failed to access biome parameters: " + e.getMessage()));
+                "[terracontinental] Failed to access biome parameters: " + e.getMessage()));
             return 0;
         }
 
@@ -103,7 +103,7 @@ public class DumpBiomesCommand {
         try (Writer writer = Files.newBufferedWriter(outputPath)) {
             new GsonBuilder().setPrettyPrinting().create().toJson(root, writer);
         } catch (IOException e) {
-            source.sendFailure(Component.literal("[continental] Write failed: " + e.getMessage()));
+            source.sendFailure(Component.literal("[terracontinental] Write failed: " + e.getMessage()));
             return 0;
         }
 
@@ -188,7 +188,7 @@ public class DumpBiomesCommand {
 
         } catch (Exception e) {
             source.sendFailure(Component.literal(
-                "[continental] TerraBlender detected but reflection failed: " + e.getMessage()));
+                "[terracontinental] TerraBlender detected but reflection failed: " + e.getMessage()));
             return null;
         }
     }

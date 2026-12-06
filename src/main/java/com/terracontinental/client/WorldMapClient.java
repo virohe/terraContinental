@@ -29,4 +29,12 @@ public final class WorldMapClient {
     public static void detail(ContinentDetailPayload detail) {
         if (Minecraft.getInstance().screen instanceof AtlasBookScreen book) book.detail(detail);
     }
+
+    public static void villages(com.terracontinental.atlas.AtlasVillagesPayload p) {
+        if (Minecraft.getInstance().screen instanceof AtlasBookScreen book) book.villages(p);
+    }
+
+    public static void layer(com.terracontinental.atlas.AtlasLayerPayload p) {
+        if (Minecraft.getInstance().screen instanceof AtlasBookScreen book) book.layer(p);
+    }
 }

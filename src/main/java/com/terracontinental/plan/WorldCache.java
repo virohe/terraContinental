@@ -178,6 +178,7 @@ public final class WorldCache {
         try (DataInputStream in = new DataInputStream(new GZIPInputStream(Files.newInputStream(file)))) {
             if (in.readInt() != version || in.readLong() != fingerprint) {
                 LOGGER.info("[world-cache] {} is from other settings or mods; working it out again", file.getFileName());
+                LoadingStatus.savedPlanStale();
                 return null;
             }
             return reader.read(in);

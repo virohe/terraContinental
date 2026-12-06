@@ -36,7 +36,7 @@ import java.util.concurrent.atomic.LongAdder;
 import java.util.stream.IntStream;
 
 /**
- * {@code /continental cave_census <radius> <step> [seed] [noise settings]}: underground biome counts at fixed
+ * {@code /terracontinental cave_census <radius> <step> [seed] [noise settings]}: underground biome counts at fixed
  * heights, with the climate values that pick them.
  *
  * <p>Samples a square grid round 0,0 at y 48 down to -440 (the world floor is -512) through the generator's own
@@ -60,7 +60,7 @@ public final class CaveCensusCommand {
     }
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        dispatcher.register(Commands.literal("continental")
+        dispatcher.register(Commands.literal("terracontinental")
             .requires(src -> src.hasPermission(2))
             .then(Commands.literal("cave_census")
                 .then(Commands.argument("radius", IntegerArgumentType.integer(64, 4_000_000))
@@ -86,18 +86,18 @@ public final class CaveCensusCommand {
         int step = IntegerArgumentType.getInteger(ctx, "step");
         int n = (2 * radius) / step + 1;
         if ((long) n * n > MAX_CELLS) {
-            source.sendFailure(Component.literal("[continental] Grid too large: " + n + "x" + n
+            source.sendFailure(Component.literal("[terracontinental] Grid too large: " + n + "x" + n
                 + " (max " + MAX_CELLS + " cells per height)."));
             return 0;
         }
         ServerLevel overworld = source.getServer().getLevel(Level.OVERWORLD);
         if (overworld == null) {
-            source.sendFailure(Component.literal("[continental] Overworld not loaded"));
+            source.sendFailure(Component.literal("[terracontinental] Overworld not loaded"));
             return 0;
         }
         ChunkGenerator generator = overworld.getChunkSource().getGenerator();
         if (!(generator instanceof NoiseBasedChunkGenerator noiseGen)) {
-            source.sendFailure(Component.literal("[continental] Overworld generator is not noise-based."));
+            source.sendFailure(Component.literal("[terracontinental] Overworld generator is not noise-based."));
             return 0;
         }
         BiomeSource biomeSource = generator.getBiomeSource();
@@ -108,7 +108,7 @@ public final class CaveCensusCommand {
             var holder = overworld.registryAccess().registryOrThrow(Registries.NOISE_SETTINGS).getHolder(
                 net.minecraft.resources.ResourceKey.create(Registries.NOISE_SETTINGS, settingsId));
             if (holder.isEmpty()) {
-                source.sendFailure(Component.literal("[continental] No noise settings " + settingsId));
+                source.sendFailure(Component.literal("[terracontinental] No noise settings " + settingsId));
                 return 0;
             }
             settings = holder.get().value();
@@ -135,7 +135,7 @@ public final class CaveCensusCommand {
         Map<String, Integer> palette = new ConcurrentHashMap<>();
         short[] grid = new short[h * n * n];
 
-        source.sendSuccess(() -> Component.literal("[continental] Cave census: " + n + "x" + n
+        source.sendSuccess(() -> Component.literal("[terracontinental] Cave census: " + n + "x" + n
             + " at " + h + " heights, seed " + seedUsed + ". Running in the background."), false);
 
         CompletableFuture.runAsync(() -> {
@@ -208,10 +208,10 @@ public final class CaveCensusCommand {
                 java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocate(grid.length * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN);
                 for (short v : grid) buf.putShort(v);
                 Files.write(out.resolveSibling(out.getFileName().toString().replace(".json", ".bin")), buf.array());
-                msg = "[continental] Cave census written to " + out.getFileName() + " ("
+                msg = "[terracontinental] Cave census written to " + out.getFileName() + " ("
                     + (System.currentTimeMillis() - t0) / 1000 + "s)";
             } catch (Exception e) {
-                msg = "[continental] Cave census write failed: " + e.getMessage();
+                msg = "[terracontinental] Cave census write failed: " + e.getMessage();
             }
             String m = msg;
             server.execute(() -> source.sendSuccess(() -> Component.literal(m), false));

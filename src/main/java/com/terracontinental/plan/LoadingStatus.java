@@ -27,6 +27,7 @@ public final class LoadingStatus {
     private static volatile int villageTarget;
     private static volatile boolean villagesDone;
     private static volatile boolean retry;
+    private static volatile boolean savedPlanStale;
 
     private LoadingStatus() {}
 
@@ -93,6 +94,18 @@ public final class LoadingStatus {
 
     public static List<String> warnings() {
         return warnings;
+    }
+
+    /**
+     * A saved world's plan files were made by other mod versions or settings, so this load works
+     * them out again (each Terra Continental release does this once per world).
+     */
+    public static void savedPlanStale() {
+        savedPlanStale = true;
+    }
+
+    public static boolean isSavedPlanStale() {
+        return savedPlanStale;
     }
 
     /** The player asked to throw this world away and try a new seed. */
@@ -168,6 +181,7 @@ public final class LoadingStatus {
         buildOrder.clear();
         warnings.clear();
         retry = false;
+        savedPlanStale = false;
         villageCandidates.clear();
         villageRejected.clear();
         villageProbe = null;

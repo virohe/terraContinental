@@ -326,7 +326,7 @@ public final class PlanMapRenderer {
         g.pose().scale((float) (1 / gui), (float) (1 / gui), 1f);
         Px px = new Px(p, left * gui, top * gui, w * gui, h * gui, camX, camZ, camZoom);
 
-        if (!LoadingStatus.villagesDone()) {
+        if (!LoadingStatus.villagesDone() && SeedRetry.isNewWorld()) {
             // The planner at work: faint dots for the spots it measured, dark red for checked spots
             // that failed, a ring on the one being checked now.
             for (int[] c : LoadingStatus.villageCandidates()) {
@@ -433,7 +433,14 @@ public final class PlanMapRenderer {
      */
     private static int drawStatus(GuiGraphics g, int centreX, int y, int progressPercent, long now, boolean hamlets) {
         String text = LoadingStatus.message();
-        if (text == null) {
+        boolean fresh = SeedRetry.isNewWorld();
+        if (!fresh) {
+            // A saved world: its map, villages and hamlets were made when it was created, so the
+            // step-by-step lines would describe work that isn't happening (user, 2026-12-06). After a
+            // mod update the saved plan is worked out again, and that is all this load says.
+            text = LoadingStatus.isSavedPlanStale() ? "Updating this world's plan for the new mod versions"
+                    : progressPercent < 100 ? "Loading the world" : "Getting the world ready";
+        } else if (text == null) {
             text = mapDoneAt < 0 ? "Mapping the world"
                     : progressPercent < 100 ? "Generating the land around spawn" : "Getting the world ready";
         }
@@ -445,7 +452,7 @@ public final class PlanMapRenderer {
         Font font = Minecraft.getInstance().font;
         g.drawCenteredString(font, text, centreX, y, TEXT);
         y += LINE;
-        java.util.List<String> warnings = hamlets && !LoadingStatus.retryRequested()
+        java.util.List<String> warnings = fresh && hamlets && !LoadingStatus.retryRequested()
                 ? LoadingStatus.warnings() : java.util.List.of();
         for (String w : warnings) {
             g.drawCenteredString(font, w, centreX, y, WARNING);

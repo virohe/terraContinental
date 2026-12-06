@@ -41,9 +41,9 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * /continental villages: every village on the continent you're standing on, nearest first, each
+ * /terracontinental villages: every village on the continent you're standing on, nearest first, each
  * a click away (user request, 2026-10-16: hop between villages the way /terraTowns hamlets hops
- * between hamlets). /continental villages tp &lt;n&gt; goes to the n-th of your last list.
+ * between hamlets). /terracontinental villages tp &lt;n&gt; goes to the n-th of your last list.
  *
  * <p><b>Your continent</b> is the seed-placed continent you're proportionally nearest to ({@link
  * RadialFalloffFunction#continents}: distance over its radius), out to {@link #MARGIN} radii; a
@@ -68,6 +68,15 @@ public final class VillagesCommand {
     /** A continent reaches this many of its radii: its land goes well past its circle. */
     private static final double MARGIN = 2.0;
     /** Search time per server tick: a sliver of the 50 ms tick. */
+    private static final org.slf4j.Logger LOG = com.mojang.logging.LogUtils.getLogger();
+    /** Whether a search is under way. */
+    public static boolean searching() {
+        return !JOBS.isEmpty() || TRACING.get() > 0;
+    }
+
+    /** Atlas searches whose land is still being traced, off the server thread. */
+    private static final java.util.concurrent.atomic.AtomicInteger TRACING = new java.util.concurrent.atomic.AtomicInteger();
+
     private static final long BUDGET_NANOS = 25_000_000L;
 
     private record Village(ChunkPos chunk, String structure) {
@@ -91,8 +100,10 @@ public final class VillagesCommand {
         boolean verify;
         /** Verify mode: where the quick check said yes, asked BEFORE that spot was generated. */
         final Set<Long> quick = new HashSet<>();
+        /** Atlas searches waiting on this one: answered instead of a chat listing when {@code source} is null. */
+        final List<java.util.function.Consumer<List<Object[]>>> callbacks = new ArrayList<>();
 
-        Job(CommandSourceStack source, LandMask continent, double x, double z, List<Candidate> candidates) {
+        Job(@Nullable CommandSourceStack source, LandMask continent, double x, double z, List<Candidate> candidates) {
             this.source = source;
             this.continent = continent;
             this.x = x;
@@ -117,7 +128,7 @@ public final class VillagesCommand {
     }
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        dispatcher.register(Commands.literal("continental")
+        dispatcher.register(Commands.literal("terracontinental")
                 .requires(src -> src.hasPermission(2))
                 .then(Commands.literal("villages")
                         .executes(VillagesCommand::list)
@@ -131,7 +142,7 @@ public final class VillagesCommand {
         CommandSourceStack source = ctx.getSource();
         ServerLevel level = source.getServer().overworld();
         if (source.getLevel() != level) {
-            source.sendFailure(Component.literal("[continental] Stand in the overworld to list its villages"));
+            source.sendFailure(Component.literal("[terracontinental] Stand in the overworld to list its villages"));
             return 0;
         }
         // From the console (no player) it lists the continent around the world spawn.
@@ -139,7 +150,7 @@ public final class VillagesCommand {
         double pz = source.getPosition().z;
         LandMask continent = LandMask.at(level, px, pz, REACH);
         if (continent == null) {
-            source.sendFailure(Component.literal("[continental] You're out at sea: stand on land to list its villages"));
+            source.sendFailure(Component.literal("[terracontinental] You're out at sea: stand on land to list its villages"));
             return 0;
         }
         List<Village> known = FOUND.get(continent.key);
@@ -150,13 +161,13 @@ public final class VillagesCommand {
         List<Candidate> candidates = candidates(level, continent);
         JOBS.add(new Job(source, continent, px, pz, candidates));
         source.sendSuccess(() -> Component.literal(String.format(
-                "[continental] Searching %d spots on this landmass (%d km2) for villages; the list follows when done.",
+                "[terracontinental] Searching %d spots on this landmass (%d km2) for villages; the list follows when done.",
                 candidates.size(), Math.round(continent.areaKm2()))), false);
         return 1;
     }
 
     /**
-     * /continental villages verify: the same search done the slow, certain way. Every candidate
+     * /terracontinental villages verify: the same search done the slow, certain way. Every candidate
      * spot's structure starts are generated (what the world builds a village from) and the result
      * compared with the quick answer: confirmed, listed but absent, present but missed.
      */
@@ -167,14 +178,14 @@ public final class VillagesCommand {
         double pz = source.getPosition().z;
         LandMask continent = LandMask.at(level, px, pz, REACH);
         if (continent == null) {
-            source.sendFailure(Component.literal("[continental] You're out at sea: stand on land"));
+            source.sendFailure(Component.literal("[terracontinental] You're out at sea: stand on land"));
             return 0;
         }
         List<Candidate> candidates = candidates(level, continent);
         Job job = new Job(source, continent, px, pz, candidates);
         job.verify = true;
         JOBS.add(job);
-        source.sendSuccess(() -> Component.literal("[continental] Verifying " + candidates.size()
+        source.sendSuccess(() -> Component.literal("[terracontinental] Verifying " + candidates.size()
                 + " spots by generating their structure starts (slow)."), false);
         return 1;
     }
@@ -198,10 +209,10 @@ public final class VillagesCommand {
             }
         }
         int quarter = job.candidates.isEmpty() ? 4 : 4 * job.next / job.candidates.size();
-        if (quarter > job.reportedQuarter && quarter < 4) {
+        if (quarter > job.reportedQuarter && quarter < 4 && job.source != null) {
             job.reportedQuarter = quarter;
             int pct = quarter * 25;
-            job.source.sendSuccess(() -> Component.literal("[continental] Villages: " + pct + "% searched"), false);
+            job.source.sendSuccess(() -> Component.literal("[terracontinental] Villages: " + pct + "% searched"), false);
         }
         if (job.next >= job.candidates.size() && job.verify) {
             JOBS.remove(0);
@@ -212,8 +223,59 @@ public final class VillagesCommand {
             JOBS.remove(0);
             List<Village> found = List.copyOf(job.found);
             FOUND.put(job.continent.key, found);
-            report(job.source, job.continent, found, job.x, job.z, (System.nanoTime() - job.startNanos) / 1_000_000L);
+            if (job.source != null) {
+                report(job.source, job.continent, found, job.x, job.z, (System.nanoTime() - job.startNanos) / 1_000_000L);
+            }
+            if (!job.callbacks.isEmpty()) {
+                LOG.info("[atlas] village search: {} villages on the continent, {} spots checked in {} s", found.size(),
+                        job.candidates.size(), (System.nanoTime() - job.startNanos) / 1_000_000_000L);
+            }
+            for (var cb : job.callbacks) cb.accept(rows(found));
         }
+    }
+
+    /**
+     * Every village on the landmass at (x, z), for the admin atlas: rows of {structure id, block x,
+     * block z}, handed to {@code done} on the server thread. The land is traced off the server
+     * thread; the search then runs a slice per tick like the command's, and shares its answers.
+     */
+    public static void searchForAtlas(ServerLevel level, int x, int z, java.util.function.Consumer<List<Object[]>> done) {
+        var server = level.getServer();
+        long t0 = System.nanoTime();
+        TRACING.incrementAndGet();
+        java.util.concurrent.CompletableFuture.supplyAsync(() -> LandMask.at(level, x, z, REACH),
+                net.minecraft.Util.backgroundExecutor()).whenCompleteAsync((continent, err) -> {
+            TRACING.decrementAndGet();
+            LOG.info("[atlas] land traced for the village search in {} s", (System.nanoTime() - t0) / 1_000_000_000L);
+            if (err != null || continent == null) {
+                if (err != null) LOG.warn("[atlas] village search failed", err);
+                done.accept(List.of());
+                return;
+            }
+            List<Village> known = FOUND.get(continent.key);
+            if (known != null) {
+                done.accept(rows(known));
+                return;
+            }
+            for (Job j : JOBS) {
+                if (!j.verify && j.continent.key == continent.key) {
+                    j.callbacks.add(done);
+                    return;
+                }
+            }
+            Job job = new Job(null, continent, x, z, candidates(level, continent));
+            LOG.info("[atlas] village search queued: {} spots to check", job.candidates.size());
+            job.callbacks.add(done);
+            JOBS.add(job);
+        }, server);
+    }
+
+    private static List<Object[]> rows(List<Village> villages) {
+        List<Object[]> out = new ArrayList<>();
+        for (Village v : villages) {
+            out.add(new Object[]{v.structure(), v.chunk().getMiddleBlockX(), v.chunk().getMiddleBlockZ()});
+        }
+        return out;
     }
 
     private static void reportVerify(ServerLevel level, Job job) {
@@ -223,7 +285,7 @@ public final class VillagesCommand {
         long confirmed = quick.stream().filter(real::contains).count();
         long phantom = quick.stream().filter(k -> !real.contains(k)).count();
         long missed = real.stream().filter(k -> !quick.contains(k)).count();
-        String msg = String.format("[continental] Verified: %d villages really start on this continent; the quick search "
+        String msg = String.format("[terracontinental] Verified: %d villages really start on this continent; the quick search "
                         + "lists %d (%d confirmed, %d listed but absent, %d missed) (%d s)",
                 real.size(), quick.size(), confirmed, phantom, missed, (System.nanoTime() - job.startNanos) / 1_000_000_000L);
         job.source.sendSuccess(() -> Component.literal(msg), false);
@@ -255,18 +317,18 @@ public final class VillagesCommand {
         String searched = ms > 0 ? " (searched in " + ms / 1000 + " s)" : "";
         if (spawn.isEmpty()) {
             source.sendSuccess(() -> Component.literal(String.format(
-                    "[continental] %d villages on this landmass (%d km2, centre %d, %d), nearest first%s:",
+                    "[terracontinental] %d villages on this landmass (%d km2, centre %d, %d), nearest first%s:",
                     order.size(), Math.round(continent.areaKm2()), (int) continent.centroidX, (int) continent.centroidZ,
                     searched)), false);
             list(source, order, 1, x, z);
             return;
         }
         source.sendSuccess(() -> Component.literal(String.format(
-                "[continental] %d spawn villages on this continent, nearest first%s:", spawn.size(), searched)), false);
+                "[terracontinental] %d spawn villages on this continent, nearest first%s:", spawn.size(), searched)), false);
         list(source, spawn, 1, x, z);
         if (!further.isEmpty()) {
             source.sendSuccess(() -> Component.literal(String.format(
-                    "[continental] %d more villages further along this landmass (%d km2 in all):",
+                    "[terracontinental] %d more villages further along this landmass (%d km2 in all):",
                     further.size(), Math.round(continent.areaKm2()))), false);
             list(source, further, spawn.size() + 1, x, z);
         }
@@ -277,7 +339,7 @@ public final class VillagesCommand {
         for (int i = 0; i < villages.size(); i++) {
             Village v = villages.get(i);
             int n = first + i;
-            String command = "/continental villages tp " + n;
+            String command = "/terracontinental villages tp " + n;
             Component line = Component.literal(String.format("  %d. %s at %d, %d (%d blocks)", n,
                             v.structure(), v.chunk().getMiddleBlockX(), v.chunk().getMiddleBlockZ(), (int) distance(v, x, z)))
                     .withStyle(style -> style.withColor(ChatFormatting.AQUA)
@@ -297,7 +359,7 @@ public final class VillagesCommand {
         int n = IntegerArgumentType.getInteger(ctx, "n");
         List<Village> villages = player == null ? null : LAST.get(player.getUUID());
         if (villages == null || n > villages.size()) {
-            source.sendFailure(Component.literal("[continental] Run /continental villages first, then pick a number from it"));
+            source.sendFailure(Component.literal("[terracontinental] Run /terracontinental villages first, then pick a number from it"));
             return 0;
         }
         ServerLevel level = source.getServer().overworld();
@@ -307,7 +369,7 @@ public final class VillagesCommand {
         level.getChunk(c.x, c.z); // generate it, so the height is real
         int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
         player.teleportTo(level, x + 0.5, y, z + 0.5, player.getYRot(), player.getXRot());
-        source.sendSuccess(() -> Component.literal("[continental] Village " + n + " at " + x + ", " + y + ", " + z), false);
+        source.sendSuccess(() -> Component.literal("[terracontinental] Village " + n + " at " + x + ", " + y + ", " + z), false);
         return 1;
     }
 
@@ -396,6 +458,12 @@ public final class VillagesCommand {
                     }
                 }
             }
+        }
+        if (LOG.isInfoEnabled()) {
+            Map<String, Integer> per = new java.util.TreeMap<>();
+            for (Candidate c : out) per.merge(c.placement().getClass().getSimpleName(), 1, Integer::sum);
+            LOG.info("[villages] land {} cells, box x {}..{} z {}..{}; {} placements; spots by placement {}", continent.cells,
+                    continent.minX, continent.maxX, continent.minZ, continent.maxZ, byPlacement.size(), per);
         }
         return out;
     }
