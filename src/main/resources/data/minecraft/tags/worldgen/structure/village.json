@@ -5,6 +5,14 @@
     "terra_continental:spawn_village/savanna",
     "terra_continental:spawn_village/snowy",
     {
+      "id": "terra_continental:spawn_village/salem",
+      "required": false
+    },
+    {
+      "id": "terra_continental:spawn_village/skyris",
+      "required": false
+    },
+    {
       "id": "biomeswevegone:village/swamp",
       "required": false
     }

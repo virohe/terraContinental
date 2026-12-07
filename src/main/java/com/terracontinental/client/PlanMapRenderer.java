@@ -246,19 +246,25 @@ public final class PlanMapRenderer {
     }
 
     /**
-     * Puts the buttons on their row at {@code y}, or hides them ({@code y < 0}). "Try a New Seed"
-     * sits under the middle of the map; once clicked it reads "Keep This World" in the same place and
-     * the discard button appears to its right, or on the next row if the window is too narrow.
+     * Puts the buttons on their row at {@code y}, or hides them ({@code y < 0}). "Try a New Seed" and
+     * "New Villages" sit side by side under the middle of the map; once either is clicked, the first
+     * reads "Keep This World" in its place, "New Villages" goes, and the discard button appears beyond
+     * where "New Villages" was (so a double click lands on nothing), or on the next row if the window
+     * is too narrow.
      */
     private static void placeControls(int x, int y, int screenW) {
-        net.minecraft.client.gui.components.Button t = LoadingControls.tryButton, c = LoadingControls.confirmButton;
-        if (t == null || c == null) return;
+        net.minecraft.client.gui.components.Button t = LoadingControls.tryButton, v = LoadingControls.villagesButton,
+                c = LoadingControls.confirmButton;
+        if (t == null || v == null || c == null) return;
         boolean show = y >= 0 && SeedRetry.available();
         t.visible = show;
+        v.visible = show && !LoadingControls.confirming;
         c.visible = show && LoadingControls.confirming;
         if (!show) return;
-        t.setPosition(x - t.getWidth() / 2, y);
-        int cx = x + t.getWidth() / 2 + 24;
+        int gap = 6, row = t.getWidth() + gap + v.getWidth();
+        t.setPosition(x - row / 2, y);
+        v.setPosition(x - row / 2 + t.getWidth() + gap, y);
+        int cx = v.getX() + v.getWidth() + 24;
         if (cx + c.getWidth() <= screenW - 4) {
             c.setPosition(cx, y);
         } else {
@@ -445,9 +451,11 @@ public final class PlanMapRenderer {
                     : progressPercent < 100 ? "Generating the land around spawn" : "Getting the world ready";
         }
         if (LoadingStatus.retryRequested()) {
-            text = "Stopping this world to try a new seed";
+            text = SeedRetry.keepingSeed() ? "Stopping this world to make it again with new villages"
+                    : "Stopping this world to try a new seed";
         } else if (LoadingControls.confirming && SeedRetry.available()) {
-            text = "Discard this world and start again on a new seed?";
+            text = LoadingControls.villagesOnly ? "Discard this world and make it again, same seed, new villages?"
+                    : "Discard this world and start again on a new seed?";
         }
         Font font = Minecraft.getInstance().font;
         g.drawCenteredString(font, text, centreX, y, TEXT);

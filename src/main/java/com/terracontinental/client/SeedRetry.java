@@ -26,7 +26,8 @@ import org.slf4j.Logger;
 import java.nio.file.Path;
 
 /**
- * "Try a New Seed" on the world-loading map (the user, 2026-11-10): a player who doesn't like the
+ * "Try a New Seed" and "New Villages" on the world-loading map (the user, 2026-11-10; New Villages,
+ * which keeps the seed and redraws the spawn villages, 2026-12-06): a player who doesn't like the
  * spawn continent's shape, or whose villages or hamlets came out badly spread, throws the world
  * away while it is still loading and gets the same world again (name, game mode, rules, world
  * type, data packs) on a random seed.
@@ -46,6 +47,8 @@ public final class SeedRetry {
     private static volatile boolean newWorld;
     /** A discarded world's id, waiting for the next client tick to be made again. */
     private static volatile String pendingRecreate;
+    /** "New Villages": make the world again on its own seed, with a new village draw. */
+    private static volatile boolean keepSeed;
 
     private SeedRetry() {}
 
@@ -70,10 +73,15 @@ public final class SeedRetry {
         return newWorld && LoadingStatus.retryRequested();
     }
 
+    public static boolean keepingSeed() {
+        return keepSeed;
+    }
+
     /** The player confirmed: stop the server. Its thread winds down on its own. */
-    public static void confirm() {
+    public static void confirm(boolean villagesOnly) {
         if (!available()) return;
-        LOGGER.info("[seed-retry] discarding world '{}' to try a new seed", levelId);
+        keepSeed = villagesOnly;
+        LOGGER.info("[seed-retry] discarding world '{}' to {}", levelId, villagesOnly ? "draw new villages" : "try a new seed");
         LoadingStatus.requestRetry();
         IntegratedServer server = Minecraft.getInstance().getSingleplayerServer();
         if (server != null) ((MinecraftServerAccessor) server).terra_continental$setRunning(false);
@@ -144,7 +152,14 @@ public final class SeedRetry {
         CreateWorldScreen screen = CreateWorldScreen.createFromExisting(mc, new SelectWorldScreen(new TitleScreen()),
                 settings, context, packs);
         mc.setScreen(screen);
-        screen.getUiState().setSeed(""); // empty = a random seed, as on a fresh Create World screen
+        if (keepSeed) {
+            // Same seed; the spawn village planner takes a new salt (kept in the new world).
+            com.terracontinental.spawn.VillageReroll.setPending(new java.util.Random().nextLong() | 1L);
+        } else {
+            com.terracontinental.spawn.VillageReroll.setPending(0);
+            screen.getUiState().setSeed(""); // empty = a random seed, as on a fresh Create World screen
+        }
+        keepSeed = false;
         LOGGER.info("[seed-retry] creating '{}' again on seed {}", settings.levelName(),
                 screen.getUiState().getSettings().options().seed());
         ((CreateWorldScreenInvoker) screen).terra_continental$create();

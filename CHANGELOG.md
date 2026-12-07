@@ -5,6 +5,34 @@ reconstructed on 2026-09-27; everything from
 0.0.1 to 0.7.3 landed in one catch-up commit (`15597b7`) because it had not been committed as
 it happened. Earlier history is in `git log`.
 
+## 0.18.0 — 2026-12-06
+
+The rest of the user's 2026-12-06 playtest finds (world 96).
+
+- **New Villages on the loading map** (TI-105). Beside "Try a New Seed", a new world's loading map
+  has "New Villages": the world is made again on the same seed, and the spawn village planner draws
+  its villages with a new salt, kept in the world (`village_salt.txt`) so the plan comes out the same
+  if it is ever worked out again. The hamlets keep their distance from the villages, so they follow.
+  Same confirmation as a new seed: the first button turns into "Keep This World", and the discard
+  button ("Discard and Remake") appears further along.
+- **At least two modded spawn villages** (TI-114). All ten spawn villages in world 96 were vanilla:
+  BWG's village biomes are rare on Terra Climate's temperate spawn continent. Salem and Skyris now
+  have temperate-ground copies (`spawn_village/salem`, `spawn_village/skyris`, only with Biomes
+  We've Gone), and the planner fills `modded_min` (default 2) with modded villages first. Realgen
+  rig: Salem and Skyris planned, both passing the structure's own fit check.
+- **Spawn villages keep off beaches** (TI-115, TI-116). A village whose centre sat on grass at a
+  beach band's edge laid half its houses and paths on sand. A site with beach biome within 96 blocks
+  is refused; the plan log counts these ("too near a beach").
+- **Continents take their near islands and narrow necks** (TI-111). Land within three atlas points
+  (about 1.5 km of sea) joins one continent: a neck narrower than a point no longer splits a
+  continent (Kanto's north-west corner in world 96), and islands just off a coast count as part of
+  it. World 96's atlas: 373 land pieces become 197. Saved atlases are relabelled on load.
+- **The loading map says what it is waiting for** (TI-106). It sat at 0% with no map while the giant
+  peaks were solved and Terra Climate measured the land; it now shows "Raising the giant peaks: 3 of
+  8", then Terra Climate's steps.
+- Dev: the Admin Atlas smoke mode keeps stepping on its even ticks when a step throws.
+
+
 ## 0.17.0 — 2026-12-06
 
 - **`/continental` is now `/terracontinental`**, and its `world-map` subcommand is `world-atlas`

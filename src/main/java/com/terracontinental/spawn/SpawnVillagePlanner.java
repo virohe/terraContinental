@@ -81,13 +81,24 @@ public final class SpawnVillagePlanner {
         TYPES.put("desert_themed", "terra_continental:spawn_village/desert");
         TYPES.put("savanna_themed", "terra_continental:spawn_village/savanna");
         TYPES.put("snowy_themed", "terra_continental:spawn_village/snowy");
+        // BWG buildings on temperate ground, only to reach modded_min (playtest 2026-12-06: all ten
+        // spawn villages were vanilla, because BWG's village biomes are rare on a temperate continent).
+        TYPES.put("salem_temperate", "terra_continental:spawn_village/salem");
+        TYPES.put("skyris_temperate", "terra_continental:spawn_village/skyris");
+    }
+
+    /** BWG village types, native or on temperate ground: what modded_min counts. */
+    static boolean modded(String type) {
+        return type.endsWith("_temperate") || TYPES.getOrDefault(type, "").startsWith("biomeswevegone:");
     }
 
     private static final int LAND_STEP = 128;
     private static final int CAND_STEP = 256;
     private static final int[] OFFSETS = {0, -40, 40, -20, 20, -48, 48};
-    /** Spots rejected near the centre, further out, by the structure, and passed; and time in checks: logged with the plan. */
-    private static final int[] CHECKS = new int[4];
+    /** Spots rejected near the centre, further out, by the structure, passed, and on a beach; and time in checks: logged with the plan. */
+    private static final int[] CHECKS = new int[5];
+    /** Rings searched for beach biome round a village site: its houses and paths reach ~80 blocks out. */
+    private static final int[] BEACH_RINGS = {0, 32, 64, 96};
     private static final long[] CHECK_NANOS = new long[1];
 
     public record Site(ChunkPos chunk, String type, boolean central, int y, int relief) {
@@ -272,8 +283,8 @@ public final class SpawnVillagePlanner {
             if (p != null) {
                 LOGGER.info("[spawn-villages] {} villages planned on a {} km2 spawn continent in {} ms (gap {} blocks){}",
                         p.sites.size(), Math.round(p.areaKm2), (System.nanoTime() - t) / 1_000_000L, Math.round(p.gapUsed), p.note);
-                LOGGER.info("[spawn-villages] spots checked: {} too steep or wet nearby, {} too rough further out, {} no structure fit, {} passed; {} ms in checks",
-                        CHECKS[0], CHECKS[1], CHECKS[2], CHECKS[3], CHECK_NANOS[0] / 1_000_000L);
+                LOGGER.info("[spawn-villages] spots checked: {} too steep or wet nearby, {} too rough further out, {} no structure fit, {} too near a beach, {} passed; {} ms in checks",
+                        CHECKS[0], CHECKS[1], CHECKS[2], CHECKS[4], CHECKS[3], CHECK_NANOS[0] / 1_000_000L);
                 p.sites.values().forEach(s -> LOGGER.info("[spawn-villages]   {} {} at {}, {} (y {}, relief {})",
                         s.central() ? "central" : "village", s.type(), s.chunk().getMiddleBlockX(), s.chunk().getMiddleBlockZ(), s.y(), s.relief()));
             }
@@ -368,6 +379,7 @@ public final class SpawnVillagePlanner {
         double minGap = TerraStructureConfig.SPAWN_VILLAGE_MIN_GAP.get();
         int maxRelief = TerraStructureConfig.SPAWN_VILLAGE_MAX_RELIEF.get();
         themedMax = TerraStructureConfig.SPAWN_VILLAGE_THEMED_MAX.get();
+        moddedMin = TerraStructureConfig.SPAWN_VILLAGE_MODDED_MIN.get();
         com.terracontinental.plan.LoadingStatus.villagePlanStart(count);
         com.terracontinental.plan.LoadingStatus.message("Placing villages: finding the spawn continent");
 
@@ -442,13 +454,14 @@ public final class SpawnVillagePlanner {
                 if (hs.value().biomes().contains(b)) ok.add(k);
             });
             if (themedMax == 0) ok.removeIf(t -> t.endsWith("_themed"));
+            if (moddedMin == 0) ok.removeIf(t -> t.endsWith("_temperate"));
             if (!ok.isEmpty()) cands.add(new Cand(s[0], s[1], h, ok));
         });
         List<Cand> pool = new ArrayList<>(cands);
         for (Cand c : pool) com.terracontinental.plan.LoadingStatus.villageCandidate(c.x, c.z);
         com.terracontinental.plan.LoadingStatus.message("Placing villages: 0 of " + count + " placed");
         pool.sort((a, b) -> a.x != b.x ? Integer.compare(a.x, b.x) : Integer.compare(a.z, b.z)); // deterministic order
-        Random rng = new Random(seed ^ 0x5EED_7111_A6E5L);
+        Random rng = new Random(seed ^ 0x5EED_7111_A6E5L ^ VillageReroll.salt(server));
         Collections.shuffle(pool, rng);
 
         Map<String, Integer> used = new HashMap<>();
@@ -459,7 +472,11 @@ public final class SpawnVillagePlanner {
         byCentre.sort((a, b) -> Double.compare(dist2(a, p.centroidX, p.centroidZ), dist2(b, p.centroidX, p.centroidZ)));
         for (Cand c : byCentre) {
             if (!server.isRunning()) return stopped(p);
-            Site s = check(level, gen, bs, rs, seed, sea, c, pickType(c.types, used, rng), holders, maxRelief, true);
+            // The central village keeps its own biome's type; modded_min is met further out.
+            List<String> own = new ArrayList<>(c.types);
+            own.removeIf(t -> t.endsWith("_temperate"));
+            if (own.isEmpty()) continue;
+            Site s = check(level, gen, bs, rs, seed, sea, c, pickType(own, Map.of(), rng), holders, maxRelief, true);
             if (s != null) {
                 accept(p, s, used, chosen);
                 pool.remove(c);
@@ -498,6 +515,8 @@ public final class SpawnVillagePlanner {
             for (Cand c : open) if (d.get(c) >= 0.7 * bestD) top.add(c);
             // least-used type available, then farthest
             top.sort((a, b) -> {
+                boolean ma = wantsModded(a, used), mb = wantsModded(b, used);
+                if (ma != mb) return ma ? -1 : 1; // modded_min first
                 int ua = minUse(a.types, used), ub = minUse(b.types, used);
                 if (ua != ub) return Integer.compare(ua, ub);
                 return Double.compare(d.get(b), d.get(a));
@@ -596,15 +615,40 @@ public final class SpawnVillagePlanner {
     }
 
     private static int themedMax;
+    private static int moddedMin;
 
-    /** The types a spot may still take: climate villages drop out once themed_max are placed. */
+    /**
+     * The types a spot may still take: climate villages drop out once themed_max are placed. Until
+     * modded_min BWG villages stand, a spot that can take one may take only those; after that, the
+     * temperate-ground copies drop out and BWG villages come only from their own biomes.
+     */
     private static List<String> allowed(List<String> types, Map<String, Integer> used) {
-        int themed = 0;
-        for (var e : used.entrySet()) if (e.getKey().endsWith("_themed")) themed += e.getValue();
-        if (themed < themedMax) return types;
+        int themed = 0, mods = 0;
+        for (var e : used.entrySet()) {
+            if (e.getKey().endsWith("_themed")) themed += e.getValue();
+            if (modded(e.getKey())) mods += e.getValue();
+        }
         List<String> out = new ArrayList<>();
-        for (String t : types) if (!t.endsWith("_themed")) out.add(t);
+        for (String t : types) {
+            if (t.endsWith("_themed") && themed >= themedMax) continue;
+            if (t.endsWith("_temperate") && mods >= moddedMin) continue;
+            out.add(t);
+        }
+        if (mods < moddedMin) {
+            List<String> only = new ArrayList<>();
+            for (String t : out) if (modded(t)) only.add(t);
+            if (!only.isEmpty()) return only;
+        }
         return out;
+    }
+
+    /** Whether the plan still needs BWG villages and this spot can take one. */
+    private static boolean wantsModded(Cand c, Map<String, Integer> used) {
+        int mods = 0;
+        for (var e : used.entrySet()) if (modded(e.getKey())) mods += e.getValue();
+        if (mods >= moddedMin) return false;
+        for (String t : c.types) if (modded(t)) return true;
+        return false;
     }
 
     private static int minUse(List<String> types, Map<String, Integer> used) {
@@ -656,6 +700,7 @@ public final class SpawnVillagePlanner {
                 hi = Math.max(hi, h);
             }
         }
+        if (nearBeach(bs, rs.sampler(), ground, mx, mz)) { CHECKS[4]++; return null; }
         Holder<Structure> holder = holders.get(type);
         if (holder == null) return null;
         Structure s = holder.value();
@@ -665,6 +710,25 @@ public final class SpawnVillagePlanner {
         if (stub.isEmpty()) { CHECKS[2]++; return null; }
         CHECKS[3]++;
         return new Site(chunk, type, central, stub.get().position().getY(), hi - lo);
+    }
+
+    /**
+     * True when beach biome lies under the village's spread. Beach bands run 50-100 blocks wide, and a
+     * village whose centre sat on grass at their edge laid half its houses and paths on sand.
+     */
+    static boolean nearBeach(BiomeSource bs, Climate.Sampler sampler, java.util.function.IntBinaryOperator ground,
+                             int mx, int mz) {
+        for (int r : BEACH_RINGS) {
+            int steps = r == 0 ? 1 : 8;
+            for (int i = 0; i < steps; i++) {
+                double a = Math.PI * 2 * i / steps;
+                int x = mx + (int) Math.round(Math.cos(a) * r), z = mz + (int) Math.round(Math.sin(a) * r);
+                Holder<Biome> b = bs.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(ground.applyAsInt(x, z)),
+                        QuartPos.fromBlock(z), sampler);
+                if (b.is(net.minecraft.tags.BiomeTags.IS_BEACH)) return true;
+            }
+        }
+        return false;
     }
 
     /**

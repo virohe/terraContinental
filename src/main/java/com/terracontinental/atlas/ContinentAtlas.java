@@ -52,6 +52,8 @@ public final class ContinentAtlas {
     public static final double MIN_CONTINENT_KM2 = 25.0;
     /** Bump when the file layout or the land test changes: older files are rebuilt. */
     private static final int VERSION = 1;
+    /** Points (of STEP blocks) of sea that still join two pieces of land: straits under ~1.5 km. */
+    static final int BRIDGE = 3;
     private static final String FILE = "terra_continental_atlas.dat";
 
     /** Placeholder names (user, 2026-11-16): the regions on Cobblemon's starter screen. */
@@ -244,10 +246,17 @@ public final class ContinentAtlas {
                 maxX = Math.max(maxX, ix);
                 minZ = Math.min(minZ, iz);
                 maxZ = Math.max(maxZ, iz);
-                if (ix > 0) visit(i - 1, land, label, id, q);
-                if (ix < n - 1) visit(i + 1, land, label, id, q);
-                if (iz > 0) visit(i - n, land, label, id, q);
-                if (iz < n - 1) visit(i + n, land, label, id, q);
+                // Land within BRIDGE points joins: a neck narrower than a point, or an island just
+                // off the coast, belongs to the continent beside it.
+                for (int dz = -BRIDGE; dz <= BRIDGE; dz++) {
+                    int jz = iz + dz;
+                    if (jz < 0 || jz >= n) continue;
+                    for (int dx = -BRIDGE; dx <= BRIDGE; dx++) {
+                        int jx = ix + dx;
+                        if (jx < 0 || jx >= n || (dx == 0 && dz == 0)) continue;
+                        visit(jz * n + jx, land, label, id, q);
+                    }
+                }
             }
             comps.add(new int[]{cells, minX, minZ, maxX, maxZ});
             sums.add(new long[]{sx, sz});

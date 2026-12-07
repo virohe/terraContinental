@@ -459,12 +459,19 @@ public final class GiantPeaksFunction implements DensityFunction {
         if (where == null) return;
         // The spawn giant first (the spawn area needs it), then the rest side by side: one after
         // another they took 94 s on the rig, and the world plan waits on all of them.
+        int total = where.length;
+        java.util.concurrent.atomic.AtomicInteger solved = new java.util.concurrent.atomic.AtomicInteger();
+        com.terracontinental.plan.LoadingStatus.message("Raising the giant peaks: 0 of " + total);
         GiantRange.solution(world(), 0, where[0], mode.solve().get());
+        com.terracontinental.plan.LoadingStatus.message("Raising the giant peaks: " + solved.incrementAndGet() + " of " + total);
         java.util.concurrent.CompletableFuture<?>[] rest = new java.util.concurrent.CompletableFuture<?>[where.length - 1];
         for (int k = 1; k < where.length; k++) {
             int kk = k;
             rest[k - 1] = java.util.concurrent.CompletableFuture.runAsync(
-                    () -> GiantRange.solution(world(), kk, where[kk], mode.solve().get()),
+                    () -> {
+                        GiantRange.solution(world(), kk, where[kk], mode.solve().get());
+                        com.terracontinental.plan.LoadingStatus.message("Raising the giant peaks: " + solved.incrementAndGet() + " of " + total);
+                    },
                     r -> {
                         Thread t = new Thread(r, "Terra Continental giant presolve " + kk);
                         t.setDaemon(true);
@@ -472,6 +479,7 @@ public final class GiantPeaksFunction implements DensityFunction {
                     });
         }
         java.util.concurrent.CompletableFuture.allOf(rest).join();
+        com.terracontinental.plan.LoadingStatus.message(null);
     }
 
     boolean solves() {

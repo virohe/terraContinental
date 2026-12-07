@@ -20,6 +20,7 @@ public class TerraStructureConfig {
     public static final ModConfigSpec.IntValue SPAWN_VILLAGE_MIN_GAP;
     public static final ModConfigSpec.IntValue SPAWN_VILLAGE_MAX_RELIEF;
     public static final ModConfigSpec.IntValue SPAWN_VILLAGE_THEMED_MAX;
+    public static final ModConfigSpec.IntValue SPAWN_VILLAGE_MODDED_MIN;
 
     static {
         BUILDER.push("global");
@@ -80,6 +81,12 @@ public class TerraStructureConfig {
                          "savanna or snowy biomes there, so without this the spawn continent gets plains, taiga and",
                          "BWG villages only. Their buildings come, their biome doesn't. 0 = off.")
                 .defineInRange("themed_max", 0, 0, 32);
+        SPAWN_VILLAGE_MODDED_MIN = BUILDER
+                .comment("At least this many spawn-continent villages are BWG villages (Salem, Skyris, Red Rock, swamp)",
+                         "when Oh The Biomes We've Gone is installed. Their own biomes are rare on a temperate spawn",
+                         "continent, so Salem and Skyris buildings may stand on plains or taiga ground to make up the",
+                         "number. 0 = leave it to the biomes.")
+                .defineInRange("modded_min", 2, 0, 32);
         BUILDER.pop();
 
         SPEC = BUILDER.build();

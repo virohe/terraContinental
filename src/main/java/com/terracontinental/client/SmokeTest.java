@@ -72,8 +72,11 @@ public final class SmokeTest {
             return;
         }
         if ("admin-atlas".equals(System.getProperty("terra_continental.smokeMode"))) {
-            adminAtlasStep(mc);
-            t++;
+            try {
+                adminAtlasStep(mc);
+            } finally {
+                t++; // this mode steps t twice a tick; a step that throws must keep that parity
+            }
             return;
         }
         if ("atlas".equals(System.getProperty("terra_continental.smokeMode"))) {
