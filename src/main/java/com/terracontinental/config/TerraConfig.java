@@ -37,6 +37,7 @@ public class TerraConfig {
     public static final ModConfigSpec.IntValue STRUCTURE_LINE_GAP;
     public static final ModConfigSpec.IntValue DRY_START_MAX_WATER;
     public static final ModConfigSpec.IntValue BEACH_WIDTH;
+    public static final ModConfigSpec.DoubleValue LAKE_KM2;
     public static final ModConfigSpec.BooleanValue HORIZON_LODS;
     public static final ModConfigSpec.IntValue PREGEN_DH_THREADS;
     public static final ModConfigSpec.DoubleValue PREGEN_DH_RATIO;
@@ -200,6 +201,11 @@ public class TerraConfig {
                          "width wanders from 0.6 to 1.4 times this along a coast). 0 leaves them to the noise",
                          "router, which can spread a beach hundreds of blocks over flat coastal land. New chunks only.")
                 .defineInRange("beach_width", 22, 0, 128);
+        LAKE_KM2 = BUILDER
+                .comment("Water the sea does not reach, in bodies smaller than this (km2), is a lake: it gets the land's",
+                         "biomes instead of ocean, and Terra Climate counts it as land. Water within about 64 blocks of",
+                         "the sea stays sea. 0 leaves inland water to the noise router. New chunks only.")
+                .defineInRange("lake_km2", 50.0, 0.0, 1000.0);
 
         BUILDER.pop();
 

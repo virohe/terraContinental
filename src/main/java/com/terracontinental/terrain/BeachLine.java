@@ -2,6 +2,7 @@ package com.terracontinental.terrain;
 
 import com.mojang.logging.LogUtils;
 import com.terracontinental.config.TerraConfig;
+import com.terracontinental.plan.WaterMap;
 import com.terracontinental.plan.WorldPlan;
 import net.minecraft.core.QuartPos;
 import net.minecraft.server.level.ServerLevel;
@@ -10,7 +11,12 @@ import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.DensityFunctions;
 import org.slf4j.Logger;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 /**
  * Beaches along the real waterline. The noise router picks beach (and stony shore) from a band of its
@@ -33,6 +39,14 @@ import java.util.concurrent.ConcurrentHashMap;
  * Higher land at the sea inside the band keeps the router's own pick (stony shore, cliffs). "Sea" is water
  * whose own continentalness is coastal or oceanic (under -0.11), so rivers and lakes inland don't grow
  * beaches. The beach width wanders 0.6 to 1.4 times {@code beach_width} along a coast.
+ *
+ * <p>Lakes: where the ground dips under the sea inland, the router's continentalness can fall into
+ * its ocean range, and it picks ocean there, with beach and stony-shore rings (world 98, a pond just
+ * south of -2638 -871 under a beach fan and a stony rim). Water the router calls ocean that the sea does not
+ * reach, in a body under {@code lake_km2}, is picked as land instead, so the land's biome (or Terra
+ * Climate's) is picked, and it grows no beach. Sea or lake is decided by flood fill on a 32-block
+ * grid, stopping at the open sea of the {@link WaterMap}; water within about 64 blocks of other
+ * water joins it, so inlets narrower than the grid and lagoons beside the shore stay the sea's.
  */
 public final class BeachLine {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -40,6 +54,8 @@ public final class BeachLine {
     private static final double COAST_LO = -0.19, COAST_HI = -0.11;
     /** Just inside each side of the band: the nearest pick the router would make there. */
     private static final double TO_INLAND = -0.105, TO_COAST = -0.15, TO_OCEAN = -0.20;
+    /** A lake: near-inland too, apart from TO_INLAND only so the probe can tell them apart. */
+    private static final double TO_LAKE = -0.10;
     /** Column code for "pick a beach here" (any value outside continentalness's range). */
     private static final float BEACH = 9f;
     /**
@@ -51,16 +67,24 @@ public final class BeachLine {
     private static final double TOUCH_LO = -0.45, TOUCH_HI = 0.25;
     private static final int GRID = 4;
     private static final int CACHE_MAX = 1 << 20;
+    /** The lake fill's grid, and how many of its cells of land a body reaches across (about 64 blocks). */
+    private static final int LAKE_GRID = 32, REACH_CELLS = 2;
 
     private record State(Object source, Object spawnTarget, DensityFunction cont, DensityFunction erosion, DensityFunction ground,
-                         int sea, int width, long seed) {
+                         int sea, int width, long seed, WaterMap water, int lakeCells) {
     }
+
+    /** Lookups on threads inside {@link #raw} keep the router's own picks. */
+    private static final ThreadLocal<Boolean> RAW = ThreadLocal.withInitial(() -> false);
 
     private static volatile State state;
     /** Per 4-block grid point: ground height and continentalness, packed as two floats. */
     private static final ConcurrentHashMap<Long, Long> POINTS = new ConcurrentHashMap<>();
     /** Per biome column (quart x, z): the continentalness to pick with, NaN to leave the lookup alone. */
     private static final ConcurrentHashMap<Long, Float> COLUMNS = new ConcurrentHashMap<>();
+    /** Per lake-grid cell of water the router calls ocean: true for a lake, false for the sea. */
+    private static final ConcurrentHashMap<Long, Boolean> BODIES = new ConcurrentHashMap<>();
+    private static final Object FILL = new Object();
 
     private BeachLine() {
     }
@@ -69,18 +93,22 @@ public final class BeachLine {
     public static void load(ServerLevel level) {
         POINTS.clear();
         COLUMNS.clear();
+        BODIES.clear();
         int width = TerraConfig.BEACH_WIDTH.get();
-        if (width <= 0 || WorldPlan.get(level) == null) {
+        double lakeKm2 = TerraConfig.LAKE_KM2.get();
+        if ((width <= 0 && lakeKm2 <= 0) || WorldPlan.get(level) == null) {
             state = null;
             return;
         }
+        WaterMap water = lakeKm2 > 0 ? WaterMap.get(level) : null;
+        int lakeCells = (int) Math.min(Integer.MAX_VALUE, lakeKm2 * 1e6 / (LAKE_GRID * LAKE_GRID));
         // Chunk generation picks biomes through each NoiseChunk's own cached copy of the sampler, never
         // the level's, so the sampler can't identify this world. Its spawn-target list can: every copy
         // takes the overworld noise settings' own list.
         Climate.Sampler s = level.getChunkSource().randomState().sampler();
         state = new State(level.getChunkSource().getGenerator().getBiomeSource(), s.spawnTarget(), s.continentalness(), s.erosion(),
                 WorldPlan.groundFunction(level),
-                level.getChunkSource().getGenerator().getSeaLevel(), width, level.getSeed());
+                level.getChunkSource().getGenerator().getSeaLevel(), width, level.getSeed(), water, lakeCells);
         probe();
     }
 
@@ -88,6 +116,21 @@ public final class BeachLine {
         state = null;
         POINTS.clear();
         COLUMNS.clear();
+        BODIES.clear();
+    }
+
+    /**
+     * Runs {@code work} with the router's own biome picks. The world plan samples while the overworld
+     * loads, before and after this class is ready; it reads the router alone so it is the same however
+     * the two overlap.
+     */
+    public static <T> T raw(Supplier<T> work) {
+        RAW.set(true);
+        try {
+            return work.get();
+        } finally {
+            RAW.set(false);
+        }
     }
 
     /**
@@ -96,7 +139,7 @@ public final class BeachLine {
      */
     public static Climate.Sampler adjust(Object source, int qx, int qy, int qz, Climate.Sampler sampler) {
         State st = state;
-        if (st == null || (source != st.source && sampler.spawnTarget() != st.spawnTarget)) return sampler;
+        if (st == null || (source != st.source && sampler.spawnTarget() != st.spawnTarget) || RAW.get()) return sampler;
         long key = ((long) qx << 32) ^ (qz & 0xFFFFFFFFL);
         Float c = COLUMNS.get(key);
         if (c == null) {
@@ -120,7 +163,8 @@ public final class BeachLine {
     static float decide(State st, int x, int z) {
         long p = point(st, x, z);
         double h = Float.intBitsToFloat((int) (p >>> 32)), c = Float.intBitsToFloat((int) p);
-        if (c < TOUCH_LO || c > TOUCH_HI) return Float.NaN;
+        if (h < st.sea - 1 && c < COAST_HI && lake(st, x, z)) return (float) TO_LAKE;
+        if (c < TOUCH_LO || c > TOUCH_HI || st.width <= 0) return Float.NaN;
         boolean band = c >= COAST_LO && c <= COAST_HI;
         if (h < st.sea - 1) return band ? (float) TO_OCEAN : Float.NaN;
         boolean near = nearSea(st, x, z, width(st, x, z));
@@ -149,7 +193,86 @@ public final class BeachLine {
         long dx = px - x, dz = pz - z;
         if (dx * dx + dz * dz > r2) return false;
         long p = point(st, px, pz);
+        return Float.intBitsToFloat((int) (p >>> 32)) < st.sea - 1 && Float.intBitsToFloat((int) p) < COAST_HI && !lake(st, px, pz);
+    }
+
+    /** Water the router calls ocean or coast: ground under the sea, continentalness under the band's top. */
+    private static boolean oceanWater(State st, int x, int z) {
+        long p = point(st, x, z);
         return Float.intBitsToFloat((int) (p >>> 32)) < st.sea - 1 && Float.intBitsToFloat((int) p) < COAST_HI;
+    }
+
+    /**
+     * Whether the router-ocean water at block (x, z) is a lake. Its body is the nearest lake-grid cell
+     * of such water within two cells; water with none that near is a pond too small for the grid, a lake.
+     */
+    static boolean lake(State st, int x, int z) {
+        if (st.water == null || st.water.openSea(x, z)) return false;
+        int cx = Math.round(x / (float) LAKE_GRID), cz = Math.round(z / (float) LAKE_GRID);
+        for (int d = 0; d <= REACH_CELLS; d++) {
+            for (int dz = -d; dz <= d; dz++)
+                for (int dx = -d; dx <= d; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != d) continue;
+                    long cell = cell(cx + dx, cz + dz);
+                    Boolean known = BODIES.get(cell);
+                    if (known != null) return known;
+                    if (oceanWater(st, (cx + dx) * LAKE_GRID, (cz + dz) * LAKE_GRID)) return fill(st, cell);
+                }
+        }
+        return true;
+    }
+
+    private static long cell(int cx, int cz) {
+        return ((long) cx << 32) ^ (cz & 0xFFFFFFFFL);
+    }
+
+    /**
+     * Sea or lake for the body holding {@code start}: flood fill over router-ocean water, each cell
+     * joining any within {@link #REACH_CELLS}. It is the sea's if it reaches the open sea, a body
+     * already found to be the sea's, or more than lake_km2; else a lake. Every cell visited gets the
+     * answer, and any start in a body gives the same one, whichever chunk asks first.
+     */
+    private static boolean fill(State st, long start) {
+        Boolean v = BODIES.get(start);
+        if (v != null) return v;
+        synchronized (FILL) {
+            v = BODIES.get(start);
+            if (v != null) return v;
+            ArrayDeque<Long> queue = new ArrayDeque<>();
+            HashSet<Long> seen = new HashSet<>();
+            List<Long> body = new ArrayList<>();
+            queue.add(start);
+            seen.add(start);
+            boolean lake = true;
+            while (!queue.isEmpty()) {
+                long c = queue.poll();
+                body.add(c);
+                int cx = (int) (c >> 32), cz = (int) c;
+                Boolean known = BODIES.get(c);
+                if (known != null) {
+                    lake = known;
+                    break;
+                }
+                if (body.size() > st.lakeCells || st.water.openSea(cx * LAKE_GRID, cz * LAKE_GRID)) {
+                    lake = false;
+                    break;
+                }
+                for (int dz = -REACH_CELLS; dz <= REACH_CELLS; dz++)
+                    for (int dx = -REACH_CELLS; dx <= REACH_CELLS; dx++) {
+                        long nb = cell(cx + dx, cz + dz);
+                        if (seen.add(nb) && oceanWater(st, (cx + dx) * LAKE_GRID, (cz + dz) * LAKE_GRID)) queue.add(nb);
+                    }
+            }
+            if (BODIES.size() > CACHE_MAX) BODIES.clear();
+            for (long c : body) BODIES.put(c, lake);
+            for (long c : queue) BODIES.put(c, lake);
+            if (lake && body.size() > 64) {
+                int cx = (int) (start >> 32), cz = (int) start;
+                LOGGER.debug("[beach-line] lake of {} km2 at {} {}", body.size() * (LAKE_GRID * LAKE_GRID) / 1e6,
+                        cx * LAKE_GRID, cz * LAKE_GRID);
+            }
+            return lake;
+        }
     }
 
     private static long point(State st, int x, int z) {
@@ -191,7 +314,7 @@ public final class BeachLine {
      * Dev check ({@code -Dterra_continental.beachProbe="x0 z0 x1 z1 step"}): logs a character map of
      * the decisions over an area, and the ground estimate along its middle row, without generating
      * anything. ~ sea, . land left alone, B band kept (high ground at the sea), b beach, i made
-     * inland, o band made ocean.
+     * inland, o band made ocean, L lake.
      */
     private static void probe() {
         String spec = System.getProperty("terra_continental.beachProbe");
@@ -210,7 +333,7 @@ public final class BeachLine {
                         float d = decide(st, x, z);
                         boolean band = c >= COAST_LO && c <= COAST_HI;
                         char ch = Float.isNaN(d) ? (h < st.sea - 1 ? '~' : band ? 'B' : '.')
-                                : d == BEACH ? 'b' : d == (float) TO_INLAND ? 'i' : 'o';
+                                : d == BEACH ? 'b' : d == (float) TO_INLAND ? 'i' : d == (float) TO_LAKE ? 'L' : 'o';
                         map.append(ch);
                     }
                     map.append('\n');

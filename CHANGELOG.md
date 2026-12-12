@@ -5,6 +5,22 @@ reconstructed on 2026-09-27; everything from
 0.0.1 to 0.7.3 landed in one catch-up commit (`15597b7`) because it had not been committed as
 it happened. Earlier history is in `git log`.
 
+## 0.22.0 — 2026-12-12
+
+- **Inland water is lake, not ocean** (world-98 finds). Where the ground dips under the sea inland,
+  the noise router's continentalness can fall into its ocean range, and it picked ocean there, with a
+  beach fan and a stony-shore rim (a pond just south of -2638 -871). Now water the router calls ocean
+  that the sea does not reach, in a body under the new `lake_km2` setting (default 50 km²), takes the
+  land's biome (Terra Climate's region) and grows no beach. Water within about 64 blocks of the sea
+  stays sea, so inlets and lagoons by the shore keep their ocean. 0 restores the router's picks. New
+  chunks only.
+- **Water map**: the ground estimate on a 512-block grid 300 km across, and which water is sea and
+  which is lake, worked out once as the overworld loads (drawn on the loading screen as "Measuring the
+  land") and kept in the world (`water_map.dat`). Terra Climate measured the same ground for its
+  climate; from its next release it reads this map, so the climate and the biomes agree on the lakes.
+- The world plan reads the router's own biomes, so its land map no longer depends on how its
+  sampling overlaps the beach and lake picks as the world loads.
+
 ## 0.21.0 — 2026-12-12
 
 - **Beaches along the real waterline** (TI-117, world-98 finds). The noise router picked beach from a

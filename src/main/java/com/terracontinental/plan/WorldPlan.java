@@ -171,7 +171,8 @@ public final class WorldPlan implements PlanPreview {
         int x = (i % n - half) * STEP, z = (i / n - half) * STEP;
         double depth = ground.compute(new DensityFunction.SinglePointContext(x, 0, z));
         height[i] = (short) Math.max(Short.MIN_VALUE + 1, Math.min(Short.MAX_VALUE, Math.round(128.0 * depth)));
-        Holder<Biome> b = bs.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(sea), QuartPos.fromBlock(z), sampler);
+        Holder<Biome> b = com.terracontinental.terrain.BeachLine.raw(
+                () -> bs.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(sea), QuartPos.fromBlock(z), sampler));
         kind[i] = isOcean(b) ? (byte) 2 : (byte) 1;
     }
 
