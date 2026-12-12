@@ -5,6 +5,41 @@ reconstructed on 2026-09-27; everything from
 0.0.1 to 0.7.3 landed in one catch-up commit (`15597b7`) because it had not been committed as
 it happened. Earlier history is in `git log`.
 
+## unreleased
+
+The user's 2026-12-12 playtest finds (world 98).
+
+- **Continents never merge** (TI-111). World 98 chained two continent-sized landmasses through the
+  island between them into one 753 km² "Alola". Now land of 150 km² or more is a continent of its own,
+  and two of them never join: a landmass joined to another only by a neck under ~1 km wide splits
+  there when both sides are continent-sized, and smaller land within ~1.5 km of a coast belongs to
+  the nearest continent only. Small land farther out is an island, or an island group (a continent
+  if together it reaches 150 km²). World 98 goes from 7 continents to 4, world 96 to 4. Saved atlas
+  pages are rebuilt, since a name can now belong to different land.
+- **The atlas lists every village on a continent** (TI-110). It traced the land again from the
+  continent's tallest peak and only 25 km out, so on world 98's 56 km "Alola" it searched one half
+  and listed 2 villages. The search now covers the atlas's own land for that continent, and
+  `/terracontinental villages` does the same when the atlas is ready. Villages already generated
+  are read from the world's saved structure starts; ones in unexplored land are predicted.
+- **River biome only along rivers** (TI-113). When rivers were made rarer (0.15.0) the river
+  biome's noise band was squeezed to a narrow crossing rather than closed, so every zero line of
+  that noise still left dotted river biome over dry land: in clearings, on beaches, in forests
+  (world 98, -4304, -3797). The crossing is now 40 times narrower; river biome comes from the
+  carved channels.
+- **The discard button stays on screen** (TI-105). At a large GUI scale "Discard and Remake" didn't
+  fit beside the buttons, went to a row of its own and landed under the screen's bottom edge. The
+  map now leaves room for that row whenever the button won't fit beside.
+- **The atlas sweep is the chart's progress** (TI-107). The book's cooldown sweep was a guess at how
+  long the chart takes; on world 98 the chart outlasted it and the book could be used again before
+  the map was ready. The sweep now follows the chart's real progress, and the book stays locked
+  until it's done.
+- **Plain village names** (TI-114). `/terracontinental villages` reads "Taiga village", "Skyris
+  village" rather than structure ids, as the atlas does (which also drops its "(BWG)" tags).
+- **Salem villages in their own woods** (TI-114). The spawn continent's Salem copy could go on any
+  plains or taiga ground; world 98 put one in the wrong biome. It now goes only in weeping witch
+  forest and the other dark woods (ebony, forgotten, black forest, dark forest). Skyris keeps the
+  temperate ground.
+
 ## 0.18.0 — 2026-12-06
 
 The rest of the user's 2026-12-06 playtest finds (world 96).

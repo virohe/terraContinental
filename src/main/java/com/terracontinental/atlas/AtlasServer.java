@@ -51,7 +51,7 @@ public final class AtlasServer {
      * drawn once per world and kept in its data folder.
      */
     private static final int DETAIL_POINTS = 200_000;
-    private static final int PAGE_VERSION = 1;
+    private static final int PAGE_VERSION = 2;
     /** Sea shown round a continent on its page, in blocks. */
     private static final int DETAIL_PAD = 2048;
     /** Ground this far from sea level is land or sea by its height alone; nearer, the biome decides. */
@@ -66,8 +66,21 @@ public final class AtlasServer {
 
     // -- opening ----------------------------------------------------------------------------------
 
-    /** How long the last chart of the world took, for the hotbar's cooldown sweep while it's drawn. */
-    private static volatile long lastChartMs = 15_000;
+    /** Readers waiting on the world's first chart, with the book they used: their sweep follows it. */
+    private static final Map<ServerPlayer, net.minecraft.world.item.Item> CHARTING = new ConcurrentHashMap<>();
+    /** The book stays locked this long at most; the chart ending unlocks it first. */
+    private static final int CHART_LOCK_TICKS = 20 * 60 * 10;
+
+    /** While a chart is drawn, tells its readers how far it has got, four times a second. */
+    public static void onServerTick(net.neoforged.neoforge.event.tick.ServerTickEvent.Post event) {
+        if (CHARTING.isEmpty() || event.getServer().getTickCount() % 5 != 0) return;
+        float p = ContinentAtlas.progress;
+        float shown = p >= 0 ? p : 0.95f; // sampled, now labelled and drawn
+        for (ServerPlayer sp : CHARTING.keySet()) {
+            if (sp.hasDisconnected()) CHARTING.remove(sp);
+            else PacketDistributor.sendToPlayer(sp, new AtlasChartPayload(shown));
+        }
+    }
 
     /** Sends the World Atlas to an admin's screen (building it first if this world has none yet). */
     public static void open(ServerPlayer sp) {
@@ -77,7 +90,7 @@ public final class AtlasServer {
     /**
      * Sends an atlas to an admin's screen. The admin atlas ({@code admin}) also lists every village
      * and hamlet, teleports, and has the climate and biome layers. While the world is first charted
-     * (~15 s) the book in hand shows a cooldown sweep for the wait (user, 2026-12-06) and can't be
+     * (~15 s) the book in hand shows a cooldown sweep that follows the chart's progress and can't be
      * used again until the map is ready.
      */
     public static void open(ServerPlayer sp, boolean admin, @org.jetbrains.annotations.Nullable net.minecraft.world.item.Item book) {
@@ -90,10 +103,13 @@ public final class AtlasServer {
         }
         ServerLevel level = server.overworld();
         boolean charting = ContinentAtlas.ifReady(level) == null;
-        long t0 = System.nanoTime();
         if (charting) {
             sp.displayClientMessage(Component.literal("Charting the world...").withStyle(ChatFormatting.GRAY), true);
-            if (book != null) sp.getCooldowns().addCooldown(book, (int) Math.max(20, lastChartMs / 50));
+            if (book != null) {
+                sp.getCooldowns().addCooldown(book, CHART_LOCK_TICKS);
+                CHARTING.put(sp, book);
+                PacketDistributor.sendToPlayer(sp, new AtlasChartPayload(Math.max(0f, ContinentAtlas.progress)));
+            }
         }
         List<Object[]> towns = TownsHook.settlements(level);
         AtlasStatus status = AtlasStatus.of(server, "");
@@ -107,9 +123,10 @@ public final class AtlasServer {
             }
             return WorldMapPayload.of(atlas, border(), peaks(level, atlas), villages, status, admin);
         }, net.minecraft.Util.backgroundExecutor()).whenCompleteAsync((payload, err) -> {
-            if (charting) {
-                lastChartMs = Math.max(1000, (System.nanoTime() - t0) / 1_000_000L);
-                if (book != null) sp.getCooldowns().removeCooldown(book);
+            if (charting && book != null) {
+                CHARTING.remove(sp);
+                sp.getCooldowns().removeCooldown(book);
+                if (!sp.hasDisconnected()) PacketDistributor.sendToPlayer(sp, new AtlasChartPayload(-1f));
             }
             if (err != null) {
                 LOGGER.error("[atlas] couldn't draw the World Atlas", err);
@@ -232,9 +249,9 @@ public final class AtlasServer {
         ContinentAtlas atlas = ContinentAtlas.ifReady(level);
         ContinentAtlas.Continent c = atlas == null ? null : atlas.byKey(key);
         if (c == null) return;
-        int[] peak = peaks(level, atlas).get(c.id());
         List<Object[]> towns = TownsHook.settlements(level);
-        com.terracontinental.commands.VillagesCommand.searchForAtlas(level, peak[0], peak[1], rows -> {
+        var land = com.terracontinental.spawn.LandMask.ofAtlas(atlas, c);
+        com.terracontinental.commands.VillagesCommand.searchForAtlas(level, land, rows -> {
             List<WorldMapPayload.Village> out = new ArrayList<>();
             for (Object[] r : rows) {
                 int x = (Integer) r[1], z = (Integer) r[2];

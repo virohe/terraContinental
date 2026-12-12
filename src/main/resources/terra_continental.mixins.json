@@ -33,6 +33,7 @@
     "defaultRequire": 1
   },
   "client": [
+    "client.AtlasCooldownMixin",
     "client.CreateWorldScreenMixin",
     "client.WorldCreationUiStateMixin",
     "client.WorldCreationUiStateOrderMixin",

@@ -148,7 +148,7 @@ public final class VillagesCommand {
         // From the console (no player) it lists the continent around the world spawn.
         double px = source.getPosition().x;
         double pz = source.getPosition().z;
-        LandMask continent = LandMask.at(level, px, pz, REACH);
+        LandMask continent = landAt(level, px, pz);
         if (continent == null) {
             source.sendFailure(Component.literal("[terracontinental] You're out at sea: stand on land to list its villages"));
             return 0;
@@ -176,7 +176,7 @@ public final class VillagesCommand {
         ServerLevel level = source.getServer().overworld();
         double px = source.getPosition().x;
         double pz = source.getPosition().z;
-        LandMask continent = LandMask.at(level, px, pz, REACH);
+        LandMask continent = landAt(level, px, pz);
         if (continent == null) {
             source.sendFailure(Component.literal("[terracontinental] You're out at sea: stand on land"));
             return 0;
@@ -239,35 +239,36 @@ public final class VillagesCommand {
      * block z}, handed to {@code done} on the server thread. The land is traced off the server
      * thread; the search then runs a slice per tick like the command's, and shares its answers.
      */
-    public static void searchForAtlas(ServerLevel level, int x, int z, java.util.function.Consumer<List<Object[]>> done) {
-        var server = level.getServer();
-        long t0 = System.nanoTime();
-        TRACING.incrementAndGet();
-        java.util.concurrent.CompletableFuture.supplyAsync(() -> LandMask.at(level, x, z, REACH),
-                net.minecraft.Util.backgroundExecutor()).whenCompleteAsync((continent, err) -> {
-            TRACING.decrementAndGet();
-            LOG.info("[atlas] land traced for the village search in {} s", (System.nanoTime() - t0) / 1_000_000_000L);
-            if (err != null || continent == null) {
-                if (err != null) LOG.warn("[atlas] village search failed", err);
-                done.accept(List.of());
+    public static void searchForAtlas(ServerLevel level, LandMask continent, java.util.function.Consumer<List<Object[]>> done) {
+        List<Village> known = FOUND.get(continent.key);
+        if (known != null) {
+            done.accept(rows(known));
+            return;
+        }
+        for (Job j : JOBS) {
+            if (!j.verify && j.continent.key == continent.key) {
+                j.callbacks.add(done);
                 return;
             }
-            List<Village> known = FOUND.get(continent.key);
-            if (known != null) {
-                done.accept(rows(known));
-                return;
-            }
-            for (Job j : JOBS) {
-                if (!j.verify && j.continent.key == continent.key) {
-                    j.callbacks.add(done);
-                    return;
-                }
-            }
-            Job job = new Job(null, continent, x, z, candidates(level, continent));
-            LOG.info("[atlas] village search queued: {} spots to check", job.candidates.size());
-            job.callbacks.add(done);
-            JOBS.add(job);
-        }, server);
+        }
+        Job job = new Job(null, continent, continent.centroidX, continent.centroidZ, candidates(level, continent));
+        LOG.info("[atlas] village search queued: {} spots to check", job.candidates.size());
+        job.callbacks.add(done);
+        JOBS.add(job);
+    }
+
+    /**
+     * The land to search round (x, z): the atlas's continent there when the atlas is ready, so the
+     * whole continent is searched however big; otherwise the land traced out to {@link #REACH}.
+     */
+    @Nullable
+    private static LandMask landAt(ServerLevel level, double x, double z) {
+        var atlas = com.terracontinental.atlas.ContinentAtlas.ifReady(level);
+        if (atlas != null) {
+            var c = atlas.continentAt((int) x, (int) z);
+            if (c != null) return LandMask.ofAtlas(atlas, c);
+        }
+        return LandMask.at(level, x, z, REACH);
     }
 
     private static List<Object[]> rows(List<Village> villages) {
@@ -341,12 +342,24 @@ public final class VillagesCommand {
             int n = first + i;
             String command = "/terracontinental villages tp " + n;
             Component line = Component.literal(String.format("  %d. %s at %d, %d (%d blocks)", n,
-                            v.structure(), v.chunk().getMiddleBlockX(), v.chunk().getMiddleBlockZ(), (int) distance(v, x, z)))
+                            displayName(v.structure()), v.chunk().getMiddleBlockX(), v.chunk().getMiddleBlockZ(), (int) distance(v, x, z)))
                     .withStyle(style -> style.withColor(ChatFormatting.AQUA)
                             .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, command))
                             .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("Teleport there"))));
             source.sendSuccess(() -> line, false);
         }
+    }
+
+    /**
+     * A village's structure id as players read it: "minecraft:village_taiga" is "Taiga village",
+     * "terra_continental:spawn_village/skyris" is "Skyris village" (the user, 2026-12-12: no ids in
+     * the listing).
+     */
+    public static String displayName(String id) {
+        String path = id.substring(id.indexOf(':') + 1);
+        path = path.substring(path.lastIndexOf('/') + 1).replace("village_", "").replace("_village", "").replace('_', ' ').trim();
+        if (path.equals("village")) path = "";
+        return path.isEmpty() ? "Village" : Character.toUpperCase(path.charAt(0)) + path.substring(1) + " village";
     }
 
     private static double distance(Village v, double x, double z) {

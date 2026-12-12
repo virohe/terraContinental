@@ -892,12 +892,14 @@ def build(reg, params):
         # River biomes follow the new channels: the biome weirdness is pushed out of the river
         # band (|w| < ~0.05) everywhere, then pulled to 0 along the new channels, so the old
         # ridge lines stop painting river biome over dry ground.
+        # The crossing between the two sides is kept to +-0.0001: at +-0.004 every zero line of the
+        # ridge noise still painted dotted river biome over dry land (TI-113, world 98).
         w = "terra_continental:biome_parameter/ridges"
         gap = {"type": "minecraft:spline", "spline": {"coordinate": w, "points": [
             {"location": -2.0, "value": -2.0, "derivative": 1.0},
             {"location": -0.1, "value": -0.15, "derivative": 1.0},
-            {"location": -0.004, "value": -0.1, "derivative": 0.0},
-            {"location": 0.004, "value": 0.1, "derivative": 0.0},
+            {"location": -0.0001, "value": -0.1, "derivative": 0.0},
+            {"location": 0.0001, "value": 0.1, "derivative": 0.0},
             {"location": 0.1, "value": 0.15, "derivative": 1.0},
             {"location": 2.0, "value": 2.0, "derivative": 1.0}]}}
         out[RIVER_W] = {"type": "minecraft:flat_cache", "argument": lerp_to(gap, 0.0, RIVER_CHANNEL)}

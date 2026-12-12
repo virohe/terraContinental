@@ -1,0 +1,9 @@
+{
+  "values": [
+    {"id": "biomeswevegone:weeping_witch_forest", "required": false},
+    {"id": "biomeswevegone:ebony_woods", "required": false},
+    {"id": "biomeswevegone:forgotten_forest", "required": false},
+    {"id": "biomeswevegone:black_forest", "required": false},
+    "minecraft:dark_forest"
+  ]
+}

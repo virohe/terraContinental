@@ -38,7 +38,7 @@ import java.util.zip.GZIPOutputStream;
  * the land there is. Land is the loading map's test (the biome at sea level is not an ocean), so
  * the atlas, the loading map and /terracontinental villages agree on where the coast is.</p>
  *
- * <p>A <b>continent</b> is a 4-connected landmass of at least {@link #MIN_CONTINENT_KM2}; the
+ * <p>A <b>continent</b> is land of at least {@link #CONTINENT_KM2} (see {@link #label}); the
  * names are the Cobblemon starter regions, shuffled by the seed and handed out nearest the
  * origin first, so a world's names never change. Smaller land is an island: shown on the map,
  * pregenerated with a continent whose coast is near ({@link PregenMask}).</p>
@@ -49,10 +49,13 @@ public final class ContinentAtlas {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     public static final int STEP = 512;
-    public static final double MIN_CONTINENT_KM2 = 25.0;
+    /** The chart being built: 0 to 1 while its points are sampled, -1 when none is (AtlasServer's sweep). */
+    public static volatile float progress = -1f;
+    /** Land at least this big is a continent; two of them never merge (the user, 2026-12-12). */
+    public static final double CONTINENT_KM2 = 150.0;
     /** Bump when the file layout or the land test changes: older files are rebuilt. */
     private static final int VERSION = 1;
-    /** Points (of STEP blocks) of sea that still join two pieces of land: straits under ~1.5 km. */
+    /** Points (of STEP blocks) of sea across which small land still belongs to a continent: ~1.5 km. */
     static final int BRIDGE = 3;
     private static final String FILE = "terra_continental_atlas.dat";
 
@@ -116,10 +119,14 @@ public final class ContinentAtlas {
                     cached = loaded;
                     return loaded;
                 }
-                ContinentAtlas built = build(level, seed, half);
-                write(file, built);
-                cached = built;
-                return built;
+                try {
+                    ContinentAtlas built = build(level, seed, half);
+                    write(file, built);
+                    cached = built;
+                    return built;
+                } finally {
+                    progress = -1f;
+                }
             }, net.minecraft.Util.backgroundExecutor());
             return building;
         }
@@ -204,7 +211,12 @@ public final class ContinentAtlas {
         DensityFunction ground = WorldPlan.groundFunction(level);
         short[] height = new short[n * n];
         boolean[] land = new boolean[n * n];
+        java.util.concurrent.atomic.AtomicInteger done = new java.util.concurrent.atomic.AtomicInteger();
+        float total = n * (float) n;
+        progress = 0f;
         IntStream.range(0, n * n).parallel().forEach(i -> {
+            int d = done.incrementAndGet();
+            if ((d & 1023) == 0) progress = 0.9f * d / total;
             int x = (i % n - half) * STEP, z = (i / n - half) * STEP;
             double depth = ground.compute(new DensityFunction.SinglePointContext(x, 0, z));
             height[i] = (short) Math.max(-2000, Math.min(4000, Math.round(128.0 * depth)));
@@ -212,6 +224,7 @@ public final class ContinentAtlas {
                     QuartPos.fromBlock(z), sampler));
         });
         long t1 = System.nanoTime();
+        progress = 0.9f;
         ContinentAtlas atlas = label(seed, half, sea, height, land);
         LOGGER.info("[atlas] {} points ({} km across) sampled in {} ms; {} continents, {} islands: {}",
                 n * n, Math.round(n * (double) STEP / 1000.0), (t1 - t0) / 1_000_000L,
@@ -221,80 +234,222 @@ public final class ContinentAtlas {
         return atlas;
     }
 
-    /** Splits the land into components and names the continents. Pure: the tests call it. */
+    /**
+     * Splits the land into pieces and names the continents. Pure: the tests call it.
+     *
+     * <p>The rule (the user, 2026-12-12, after world 98 chained two continent-sized landmasses
+     * through the island between them into one "Alola"): land is a continent when it is at least
+     * {@link #CONTINENT_KM2}, and two such landmasses never become one. A piece of land joined to
+     * the rest only by a neck under ~1 km wide splits there when both sides are continent-sized.
+     * Smaller land within {@link #BRIDGE} points of a continent's coast belongs to the nearest one;
+     * small land farther out is an island, or with its neighbours an island group, which counts as a
+     * continent only if together it reaches the size.</p>
+     */
     static ContinentAtlas label(long seed, int half, int sea, short[] height, boolean[] land) {
-        int n = 2 * half + 1;
-        int[] label = new int[n * n];
-        List<int[]> comps = new ArrayList<>(); // {cells, sumX, sumZ, minIx, minIz, maxIx, maxIz} as long-safe ints
-        List<long[]> sums = new ArrayList<>();
-        ArrayDeque<Integer> q = new ArrayDeque<>();
-        for (int s = 0; s < n * n; s++) {
-            if (!land[s] || label[s] != 0) continue;
-            int id = comps.size() + 1;
-            int cells = 0;
-            long sx = 0, sz = 0;
-            int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
-            label[s] = id;
-            q.add(s);
-            while (!q.isEmpty()) {
-                int i = q.poll();
-                int ix = i % n, iz = i / n;
-                cells++;
-                sx += ix;
-                sz += iz;
-                minX = Math.min(minX, ix);
-                maxX = Math.max(maxX, ix);
-                minZ = Math.min(minZ, iz);
-                maxZ = Math.max(maxZ, iz);
-                // Land within BRIDGE points joins: a neck narrower than a point, or an island just
-                // off the coast, belongs to the continent beside it.
-                for (int dz = -BRIDGE; dz <= BRIDGE; dz++) {
-                    int jz = iz + dz;
-                    if (jz < 0 || jz >= n) continue;
-                    for (int dx = -BRIDGE; dx <= BRIDGE; dx++) {
-                        int jx = ix + dx;
-                        if (jx < 0 || jx >= n || (dx == 0 && dz == 0)) continue;
-                        visit(jz * n + jx, land, label, id, q);
+        int n = 2 * half + 1, nn = n * n;
+        double cellKm2 = (double) STEP * STEP / 1e6;
+        int bigCells = (int) Math.ceil(CONTINENT_KM2 / cellKm2);
+
+        // 1. Pieces: 4-connected land.
+        int[] piece = new int[nn];
+        int pieces = flood(land, piece, n);
+
+        // 2. Necks: erode the land by one point; cores are what is left. Each piece's land goes to its
+        // nearest core; where two or more cores hold continent-sized land the piece splits between them.
+        boolean[] coreLand = new boolean[nn];
+        for (int i = 0; i < nn; i++) {
+            if (!land[i]) continue;
+            int ix = i % n, iz = i / n;
+            coreLand[i] = ix > 0 && iz > 0 && ix < n - 1 && iz < n - 1
+                    && land[i - 1] && land[i + 1] && land[i - n] && land[i + n];
+        }
+        int[] core = new int[nn];
+        int cores = flood(coreLand, core, n);
+        int[] owner = nearest(land, core, n);
+        int[] coreCells = new int[cores + 1];
+        for (int i = 0; i < nn; i++) if (owner[i] > 0) coreCells[owner[i]]++;
+        // The continent-sized cores of each piece.
+        int[] bigCoresInPiece = new int[pieces + 1];
+        int[] corePiece = new int[cores + 1];
+        for (int i = 0; i < nn; i++) if (core[i] > 0) corePiece[core[i]] = piece[i];
+        for (int k = 1; k <= cores; k++) if (coreCells[k] >= bigCells) bigCoresInPiece[corePiece[k]]++;
+        int[] seedsBig = new int[nn];
+        boolean anySplit = false;
+        for (int i = 0; i < nn; i++) {
+            if (core[i] > 0 && coreCells[core[i]] >= bigCells && bigCoresInPiece[piece[i]] >= 2) {
+                seedsBig[i] = core[i];
+                anySplit = true;
+            }
+        }
+        // Units: a piece, or a continent-sized part of a split piece.
+        int[] unitOf = new int[nn];
+        int units;
+        {
+            int[] splitOwner = anySplit ? nearest(land, seedsBig, n) : new int[nn];
+            java.util.Map<Long, Integer> ids = new java.util.HashMap<>();
+            for (int i = 0; i < nn; i++) {
+                if (!land[i]) continue;
+                long key = bigCoresInPiece[piece[i]] >= 2 && splitOwner[i] > 0
+                        ? -splitOwner[i] : piece[i];
+                Integer id = ids.get(key);
+                if (id == null) {
+                    id = ids.size() + 1;
+                    ids.put(key, id);
+                }
+                unitOf[i] = id;
+            }
+            units = ids.size();
+        }
+        int[] cells = new int[units];
+        for (int i = 0; i < nn; i++) if (unitOf[i] > 0) cells[unitOf[i] - 1]++;
+
+        // 3. Groups: every continent-sized unit is its own; small units join the nearest continent
+        // within BRIDGE points, else group with the small units near them.
+        int[] group = new int[units];
+        for (int u = 0; u < units; u++) group[u] = u;
+        int[] attach = new int[units];
+        long[] attachD = new long[units];
+        Arrays.fill(attach, -1);
+        Arrays.fill(attachD, Long.MAX_VALUE);
+        for (int i = 0; i < nn; i++) {
+            int u = unitOf[i] - 1;
+            if (u < 0 || cells[u] >= bigCells) continue;
+            int ix = i % n, iz = i / n;
+            for (int dz = -BRIDGE; dz <= BRIDGE; dz++) {
+                int jz = iz + dz;
+                if (jz < 0 || jz >= n) continue;
+                for (int dx = -BRIDGE; dx <= BRIDGE; dx++) {
+                    int jx = ix + dx;
+                    if (jx < 0 || jx >= n) continue;
+                    int v = unitOf[jz * n + jx] - 1;
+                    if (v < 0 || v == u) continue;
+                    long d = (long) dx * dx + (long) dz * dz;
+                    if (cells[v] >= bigCells) {
+                        if (d < attachD[u]) {
+                            attachD[u] = d;
+                            attach[u] = v;
+                        }
                     }
                 }
             }
-            comps.add(new int[]{cells, minX, minZ, maxX, maxZ});
-            sums.add(new long[]{sx, sz});
         }
-        double cellKm2 = (double) STEP * STEP / 1e6;
-        int[] componentCells = new int[comps.size()];
-        int[] componentContinent = new int[comps.size()];
-        Arrays.fill(componentContinent, -1);
+        for (int u = 0; u < units; u++) if (attach[u] >= 0) group[u] = attach[u];
+        // Small units with no continent near: union with small neighbours that also have none.
+        for (int i = 0; i < nn; i++) {
+            int u = unitOf[i] - 1;
+            if (u < 0 || cells[u] >= bigCells || attach[u] >= 0) continue;
+            int ix = i % n, iz = i / n;
+            for (int dz = -BRIDGE; dz <= BRIDGE; dz++) {
+                int jz = iz + dz;
+                if (jz < 0 || jz >= n) continue;
+                for (int dx = -BRIDGE; dx <= BRIDGE; dx++) {
+                    int jx = ix + dx;
+                    if (jx < 0 || jx >= n) continue;
+                    int v = unitOf[jz * n + jx] - 1;
+                    if (v < 0 || v == u || cells[v] >= bigCells || attach[v] >= 0) continue;
+                    int ru = find(group, u), rv = find(group, v);
+                    if (ru != rv) group[Math.max(ru, rv)] = Math.min(ru, rv);
+                }
+            }
+        }
+        for (int u = 0; u < units; u++) if (attach[u] < 0) group[u] = find(group, u);
+
+        // 4. Totals per group root.
+        long[] gCells = new long[units], gx = new long[units], gz = new long[units];
+        int[] gMinX = new int[units], gMinZ = new int[units], gMaxX = new int[units], gMaxZ = new int[units];
+        Arrays.fill(gMinX, Integer.MAX_VALUE);
+        Arrays.fill(gMinZ, Integer.MAX_VALUE);
+        Arrays.fill(gMaxX, Integer.MIN_VALUE);
+        Arrays.fill(gMaxZ, Integer.MIN_VALUE);
+        for (int i = 0; i < nn; i++) {
+            int u = unitOf[i] - 1;
+            if (u < 0) continue;
+            int g = group[u], ix = i % n, iz = i / n;
+            gCells[g]++;
+            gx[g] += ix;
+            gz[g] += iz;
+            gMinX[g] = Math.min(gMinX[g], ix);
+            gMaxX[g] = Math.max(gMaxX[g], ix);
+            gMinZ[g] = Math.min(gMinZ[g], iz);
+            gMaxZ[g] = Math.max(gMaxZ[g], iz);
+        }
         List<Integer> big = new ArrayList<>();
-        for (int c = 0; c < comps.size(); c++) {
-            componentCells[c] = comps.get(c)[0];
-            if (componentCells[c] * cellKm2 >= MIN_CONTINENT_KM2) big.add(c);
-        }
+        for (int g = 0; g < units; g++) if (group[g] == g && gCells[g] >= bigCells) big.add(g);
         // Nearest the origin first, so the spawn continent is always handed the first name.
-        big.sort(Comparator.comparingDouble(c -> {
-            double cx = (double) sums.get(c)[0] / comps.get(c)[0] - half, cz = (double) sums.get(c)[1] / comps.get(c)[0] - half;
+        big.sort(Comparator.comparingDouble(g -> {
+            double cx = (double) gx[g] / gCells[g] - half, cz = (double) gz[g] / gCells[g] - half;
             return cx * cx + cz * cz;
         }));
         List<String> names = new ArrayList<>(NAMES);
         Collections.shuffle(names, new Random(seed ^ 0x5DEECE66DL ^ 0x7E44A1C0FFEEL));
         List<Continent> continents = new ArrayList<>();
+        int[] groupContinent = new int[units];
+        Arrays.fill(groupContinent, -1);
         for (int k = 0; k < big.size(); k++) {
-            int c = big.get(k);
-            int[] cc = comps.get(c);
+            int g = big.get(k);
             String name = k < names.size() ? names.get(k) : "Continent " + (k + 1);
-            int cx = (int) Math.round(((double) sums.get(c)[0] / cc[0] - half) * STEP);
-            int cz = (int) Math.round(((double) sums.get(c)[1] / cc[0] - half) * STEP);
-            continents.add(new Continent(k, name, cc[0] * cellKm2, cx, cz,
-                    (cc[1] - half) * STEP - STEP / 2, (cc[2] - half) * STEP - STEP / 2,
-                    (cc[3] - half) * STEP + STEP / 2, (cc[4] - half) * STEP + STEP / 2));
-            componentContinent[c] = k;
+            int cx = (int) Math.round(((double) gx[g] / gCells[g] - half) * STEP);
+            int cz = (int) Math.round(((double) gz[g] / gCells[g] - half) * STEP);
+            continents.add(new Continent(k, name, gCells[g] * cellKm2, cx, cz,
+                    (gMinX[g] - half) * STEP - STEP / 2, (gMinZ[g] - half) * STEP - STEP / 2,
+                    (gMaxX[g] - half) * STEP + STEP / 2, (gMaxZ[g] - half) * STEP + STEP / 2));
+            groupContinent[g] = k;
         }
-        return new ContinentAtlas(seed, half, sea, height, label, componentCells, componentContinent,
+        int[] componentContinent = new int[units];
+        for (int u = 0; u < units; u++) componentContinent[u] = groupContinent[group[u]];
+        return new ContinentAtlas(seed, half, sea, height, unitOf, cells, componentContinent,
                 List.copyOf(continents));
     }
 
-    private static void visit(int j, boolean[] land, int[] label, int id, ArrayDeque<Integer> q) {
-        if (land[j] && label[j] == 0) {
+    /** 4-connected components of {@code on}, numbered from 1 into {@code out}; returns how many. */
+    private static int flood(boolean[] on, int[] out, int n) {
+        int count = 0;
+        ArrayDeque<Integer> q = new ArrayDeque<>();
+        for (int s = 0; s < on.length; s++) {
+            if (!on[s] || out[s] != 0) continue;
+            out[s] = ++count;
+            q.add(s);
+            while (!q.isEmpty()) {
+                int i = q.poll(), ix = i % n, iz = i / n;
+                if (ix > 0) visit(i - 1, on, out, count, q);
+                if (ix < n - 1) visit(i + 1, on, out, count, q);
+                if (iz > 0) visit(i - n, on, out, count, q);
+                if (iz < n - 1) visit(i + n, on, out, count, q);
+            }
+        }
+        return count;
+    }
+
+    /** Each land point labelled with the seed label reached first growing over land (4-connected). */
+    private static int[] nearest(boolean[] land, int[] seeds, int n) {
+        int[] out = new int[land.length];
+        ArrayDeque<Integer> q = new ArrayDeque<>();
+        for (int i = 0; i < land.length; i++) {
+            if (seeds[i] > 0) {
+                out[i] = seeds[i];
+                q.add(i);
+            }
+        }
+        while (!q.isEmpty()) {
+            int i = q.poll(), ix = i % n, iz = i / n;
+            if (ix > 0) visit(i - 1, land, out, out[i], q);
+            if (ix < n - 1) visit(i + 1, land, out, out[i], q);
+            if (iz > 0) visit(i - n, land, out, out[i], q);
+            if (iz < n - 1) visit(i + n, land, out, out[i], q);
+        }
+        return out;
+    }
+
+    private static int find(int[] parent, int u) {
+        while (parent[u] != u) {
+            parent[u] = parent[parent[u]];
+            u = parent[u];
+        }
+        return u;
+    }
+
+    private static void visit(int j, boolean[] on, int[] label, int id, ArrayDeque<Integer> q) {
+        if (on[j] && label[j] == 0) {
             label[j] = id;
             q.add(j);
         }

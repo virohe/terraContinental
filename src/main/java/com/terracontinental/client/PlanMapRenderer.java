@@ -234,7 +234,8 @@ public final class PlanMapRenderer {
      * buttons) are centred down the screen together.
      */
     private static int[] mapRect(int x, int screenW, int screenH, int cells) {
-        int below = STATUS_GAP + 2 * LINE + (controls() ? BUTTON_GAP + LoadingControls.BUTTON_H : 0);
+        int below = STATUS_GAP + 2 * LINE + (controls() ? BUTTON_GAP + LoadingControls.BUTTON_H : 0)
+                + (controls() && !confirmBeside(x, screenW) ? CONFIRM_ROW : 0);
         int room = Math.min(screenW - 40, screenH - ABOVE - below - 16);
         int scale = Math.max(1, room / cells);
         int w = cells * scale;
@@ -264,12 +265,24 @@ public final class PlanMapRenderer {
         int gap = 6, row = t.getWidth() + gap + v.getWidth();
         t.setPosition(x - row / 2, y);
         v.setPosition(x - row / 2 + t.getWidth() + gap, y);
-        int cx = v.getX() + v.getWidth() + 24;
-        if (cx + c.getWidth() <= screenW - 4) {
-            c.setPosition(cx, y);
+        if (confirmBeside(x, screenW)) {
+            c.setPosition(v.getX() + v.getWidth() + 24, y);
         } else {
-            c.setPosition(x - c.getWidth() / 2, y + LoadingControls.BUTTON_H + 4);
+            c.setPosition(x - c.getWidth() / 2, y + CONFIRM_ROW);
         }
+    }
+
+    /** The second row the discard button takes when it doesn't fit beside: room the map leaves for it. */
+    private static final int CONFIRM_ROW = LoadingControls.BUTTON_H + 4;
+
+    /**
+     * Whether the discard button fits on the buttons' row. If not it goes on a row of its own below,
+     * and the map is sized to leave that row on screen (world 98: at a large GUI scale the row
+     * landed under the bottom edge).
+     */
+    private static boolean confirmBeside(int x, int screenW) {
+        int row = LoadingControls.TRY_W + 6 + LoadingControls.VILLAGES_W;
+        return x - row / 2 + row + 24 + LoadingControls.CONFIRM_W <= screenW - 4;
     }
 
     /** Where vanilla's percentage text should go: just above the map, or unchanged. */

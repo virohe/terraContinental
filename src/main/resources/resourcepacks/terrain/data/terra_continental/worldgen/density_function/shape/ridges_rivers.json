@@ -20,12 +20,12 @@
        "derivative": 1.0
       },
       {
-       "location": -0.004,
+       "location": -0.0001,
        "value": -0.1,
        "derivative": 0.0
       },
       {
-       "location": 0.004,
+       "location": 0.0001,
        "value": 0.1,
        "derivative": 0.0
       },

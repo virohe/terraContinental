@@ -112,6 +112,51 @@ public final class LandMask {
                 ox + (double) sx / cells * STEP, oz + (double) sz / cells * STEP);
     }
 
+    /**
+     * A continent of the atlas as a mask: its atlas points, each widened by one point so coastal land
+     * the coarse lattice missed is still searched. The village search uses this rather than tracing
+     * the land again, so it covers the whole continent (world 98: the trace from Alola's peak reached
+     * 25 km and missed its far half, listing 2 villages).
+     */
+    public static LandMask ofAtlas(com.terracontinental.atlas.ContinentAtlas a, com.terracontinental.atlas.ContinentAtlas.Continent c) {
+        int big = com.terracontinental.atlas.ContinentAtlas.STEP, per = big / STEP;
+        int pad = big;
+        int ox = Math.floorDiv(c.minX() - pad, STEP) * STEP, oz = Math.floorDiv(c.minZ() - pad, STEP) * STEP;
+        int n = Math.max((c.maxX() + pad - ox) / STEP, (c.maxZ() + pad - oz) / STEP) + 2;
+        boolean[] land = new boolean[n * n];
+        int cells = 0;
+        long sx = 0, sz = 0;
+        int[] box = {Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MAX_VALUE, Integer.MIN_VALUE};
+        for (int iz = 0; iz < n; iz++) {
+            for (int ix = 0; ix < n; ix++) {
+                int bx = ox + ix * STEP, bz = oz + iz * STEP;
+                boolean own = false, core = false;
+                for (int dz = -1; dz <= 1 && !core; dz++) {
+                    for (int dx = -1; dx <= 1 && !core; dx++) {
+                        int i = a.index(bx + dx * big, bz + dz * big);
+                        if (i < 0 || a.label[i] == 0 || a.componentContinent[a.label[i] - 1] != c.id()) continue;
+                        own = true;
+                        core = dx == 0 && dz == 0;
+                    }
+                }
+                if (!own) continue;
+                land[iz * n + ix] = true;
+                if (core) {
+                    cells++;
+                    sx += ix;
+                    sz += iz;
+                }
+                box[0] = Math.min(box[0], bx);
+                box[1] = Math.max(box[1], bx);
+                box[2] = Math.min(box[2], bz);
+                box[3] = Math.max(box[3], bz);
+            }
+        }
+        if (cells == 0) cells = 1;
+        long key = 0x7A71A5L << 40 ^ ((long) c.id() << 32) ^ a.seed;
+        return new LandMask(ox, oz, n, land, cells, box, key, ox + (double) sx / cells * STEP, oz + (double) sz / cells * STEP);
+    }
+
     private static boolean isLand(byte[] raw, int i, int n, int ox, int oz, int sea, BiomeSource bs, Climate.Sampler sampler) {
         if (raw[i] == 0) {
             int x = ox + (i % n) * STEP, z = oz + (i / n) * STEP;

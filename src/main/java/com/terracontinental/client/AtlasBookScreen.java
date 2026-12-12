@@ -912,20 +912,8 @@ public final class AtlasBookScreen extends Screen {
         return v.name().isEmpty() ? "Unnamed " + tierName(v.tier()).toLowerCase(Locale.ROOT) : v.name();
     }
 
-    /** "minecraft:village_plains" reads "Plains village"; a mod's village names its mod. */
     static String structureName(String id) {
-        int colon = id.indexOf(':');
-        String ns = colon < 0 ? "minecraft" : id.substring(0, colon);
-        String path = id.substring(colon + 1);
-        path = path.substring(path.lastIndexOf('/') + 1).replace("village_", "").replace("_village", "").replace('_', ' ').trim();
-        if (path.isEmpty() || path.equals("village")) path = "";
-        String name = (path.isEmpty() ? "Village" : Character.toUpperCase(path.charAt(0)) + path.substring(1) + " village");
-        String mod = switch (ns) {
-            case "minecraft" -> "";
-            case "biomeswevegone" -> "BWG";
-            default -> ns;
-        };
-        return mod.isEmpty() ? name : name + " (" + mod + ")";
+        return com.terracontinental.commands.VillagesCommand.displayName(id);
     }
 
     private static String kindName(WorldMapPayload.Village v) {

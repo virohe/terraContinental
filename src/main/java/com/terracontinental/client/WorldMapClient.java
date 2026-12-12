@@ -20,6 +20,13 @@ public final class WorldMapClient {
         mc.setScreen(new AtlasBookScreen(payload));
     }
 
+    /** The world's first chart's progress, 0 to 1, or -1 when no chart is under way (AtlasCooldownMixin). */
+    public static volatile float chartProgress = -1f;
+
+    public static void chart(float progress) {
+        chartProgress = progress < 0 ? -1f : progress;
+    }
+
     public static void status(AtlasStatus status) {
         var screen = Minecraft.getInstance().screen;
         if (screen instanceof AtlasBookScreen book) book.status(status);

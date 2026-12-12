@@ -128,6 +128,10 @@ public class TerraContinental {
                     (payload, ctx) -> ctx.enqueueWork(() -> {
                         if (client) com.terracontinental.client.WorldMapClient.layer(payload);
                     }));
+            r.playToClient(com.terracontinental.atlas.AtlasChartPayload.TYPE, com.terracontinental.atlas.AtlasChartPayload.CODEC,
+                    (payload, ctx) -> ctx.enqueueWork(() -> {
+                        if (client) com.terracontinental.client.WorldMapClient.chart(payload.progress());
+                    }));
             r.playToServer(com.terracontinental.atlas.AtlasStatus.Action.TYPE, com.terracontinental.atlas.AtlasStatus.Action.CODEC,
                     (payload, ctx) -> ctx.enqueueWork(() -> com.terracontinental.atlas.AtlasServer.handle(payload, ctx)));
         });
@@ -157,6 +161,7 @@ public class TerraContinental {
         NeoForge.EVENT_BUS.addListener(com.terracontinental.commands.CaveCensusCommand::onRegisterCommands);
         NeoForge.EVENT_BUS.addListener(com.terracontinental.commands.VillagesCommand::onRegisterCommands);
         NeoForge.EVENT_BUS.addListener(com.terracontinental.commands.VillagesCommand::onServerTick);
+        NeoForge.EVENT_BUS.addListener(com.terracontinental.atlas.AtlasServer::onServerTick);
         NeoForge.EVENT_BUS.addListener(com.terracontinental.spawn.VillagePoolCheck::onServerStarted);
         NeoForge.EVENT_BUS.addListener(com.terracontinental.commands.ContinentsCommand::onRegisterCommands);
         NeoForge.EVENT_BUS.addListener(com.terracontinental.commands.ContinentsCommand::onServerTick);
