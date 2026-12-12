@@ -5,6 +5,26 @@ reconstructed on 2026-09-27; everything from
 0.0.1 to 0.7.3 landed in one catch-up commit (`15597b7`) because it had not been committed as
 it happened. Earlier history is in `git log`.
 
+## 0.21.0 — 2026-12-12
+
+- **Beaches along the real waterline** (TI-117, world-98 finds). The noise router picked beach from a
+  band of its continentalness, not from where the sea is. On flat coastal land that band spread over
+  hundreds of blocks: world 98 had a beach 200 blocks deep on a shelf one block above the sea, with a
+  strip of prairie between it and the sea (-3962 -4334). The band also reached under the water, which
+  laid beach biome (sand, land plants) on the sea floor (-4304 -3797). Now each biome lookup checks
+  the ground estimate:
+  - Low land within the beach width of the sea is beach. It stays stony shore where the erosion is
+    rocky, and turns snowy beach in the cold.
+  - The rest of the band takes the land's own biome (Terra Climate's region).
+  - The sea floor under the band is ocean.
+  - Water inland (rivers, lakes) grows no beach.
+  The width is a new common config entry, `beach_width`, default 22 blocks; along a coast it wanders
+  from 0.6 to 1.4 times that. 0 restores the router's beaches. On world 98's seed the beach is now
+  16-32 blocks deep at both sites, and the witch forest reaches the coast. New chunks only: a beach
+  already generated stays, and new chunks beside it may not match it.
+- Dev: `-Dterra_continental.beachProbe="x0 z0 x1 z1 step"` logs a map of the beach decisions over an
+  area as the world loads, without generating anything.
+
 ## 0.20.0 — 2026-12-12
 
 - **The loading screen shows each step as it works** (TI-106). A new world used to open on an empty

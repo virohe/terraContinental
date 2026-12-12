@@ -17,6 +17,7 @@
     "terrain.NoiseSeedMixin",
     "terrain.LavaLevelMixin",
     "terrain.CaveBiomeContainmentMixin",
+    "terrain.BeachLineMixin",
     "terrain.MonumentDepthMixin",
     "terrain.OffsetListMixin",
     "terrain.DensityHashCacheMixin",

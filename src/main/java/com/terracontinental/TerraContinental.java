@@ -181,12 +181,14 @@ public class TerraContinental {
                 com.terracontinental.plan.WorldPlan.get(sl);
                 com.terracontinental.alpine.Alpine.load(sl);
                 com.terracontinental.structure.DryStarts.load(sl);
+                com.terracontinental.terrain.BeachLine.load(sl);
             }
         });
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.LevelEvent.Unload e) -> {
             if (e.getLevel() instanceof net.minecraft.server.level.ServerLevel sl
                     && sl.dimension() == net.minecraft.world.level.Level.OVERWORLD) {
                 com.terracontinental.density.GiantRange.unregisterAll();
+                com.terracontinental.terrain.BeachLine.unload();
             }
         });
         // Plan the spawn villages off-thread as soon as the server is up (or read the plan kept in the

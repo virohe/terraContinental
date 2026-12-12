@@ -36,6 +36,7 @@ public class TerraConfig {
     public static final ModConfigSpec.IntValue TREE_LINE_GAP;
     public static final ModConfigSpec.IntValue STRUCTURE_LINE_GAP;
     public static final ModConfigSpec.IntValue DRY_START_MAX_WATER;
+    public static final ModConfigSpec.IntValue BEACH_WIDTH;
     public static final ModConfigSpec.BooleanValue HORIZON_LODS;
     public static final ModConfigSpec.IntValue PREGEN_DH_THREADS;
     public static final ModConfigSpec.DoubleValue PREGEN_DH_RATIO;
@@ -194,6 +195,11 @@ public class TerraConfig {
                          "where the ground is more than this many blocks under sea level. -1 turns the check off.",
                          "New chunks only.")
                 .defineInRange("dry_start_max_water", 1, -1, 64);
+        BEACH_WIDTH = BUILDER
+                .comment("Beaches and stony shores run along the real waterline, about this many blocks deep (the",
+                         "width wanders from 0.6 to 1.4 times this along a coast). 0 leaves them to the noise",
+                         "router, which can spread a beach hundreds of blocks over flat coastal land. New chunks only.")
+                .defineInRange("beach_width", 22, 0, 128);
 
         BUILDER.pop();
 
