@@ -46,6 +46,18 @@ public final class PlanMapRenderer {
     public static boolean draw(GuiGraphics g, int x, int y, int screenW, int screenH, int progressPercent) {
         MinecraftServer server = Minecraft.getInstance().getSingleplayerServer();
         PlanPreview p = PlanPreviews.forServer(server);
+        if (SeedRetry.isNewWorld() && StageRenderer.active(p != null)) {
+            // The steps before the plan, each drawn doing its work (TI-106).
+            int[] r = mapRect(x, screenW, screenH, WorldPlan.CELLS);
+            StageRenderer.draw(g, r[0], r[1], r[2]);
+            updateOverall(p, progressPercent);
+            stageShown = true;
+            drawStatus(g, x, r[1] + r[3] + STATUS_GAP, progressPercent);
+            stageShown = false;
+            placeControls(x, -1, screenW);
+            mapTop = r[1];
+            return true;
+        }
         if (p == null) {
             if (!PlanPreviews.expected(server)) {
                 mapTop = -1;
@@ -149,10 +161,14 @@ public final class PlanMapRenderer {
     // villages ~6 s, spawn area ~5 s, hamlet search ~40 s, eight builds ~60 s each).
 
     private static int overall;
+    /** A stage picture is being drawn: the status line is its title. */
+    private static boolean stageShown;
 
     private static final double[] WITH_HAMLETS = {0.15, 0.05, 0.05, 0.15, 0.60};
     private static final double[] WITHOUT_HAMLETS = {0.60, 0.20, 0.20, 0, 0};
     private static final int HAMLETS = 8;
+    /** The steps before the world plan: about 50 s of a new world's load on the rig (2026-12-12). */
+    private static final double PREP = 0.2;
 
     private static void updateOverall(PlanPreview p, int vanillaPercent) {
         boolean towns = SeedRetry.isNewWorld() && net.neoforged.fml.ModList.get().isLoaded("terra_towns");
@@ -175,6 +191,9 @@ public final class PlanMapRenderer {
         double search = building ? 1 : Math.min(1, found / (double) HAMLETS);
         double builds = building ? Math.min(1, built / (double) Math.max(1, found)) : 0;
         double share = w[0] * plan + w[1] * villages + w[2] * spawn + w[3] * search + w[4] * builds;
+        // The steps before the plan (spawn steering, giant peaks, climate) take the first share.
+        double prep = plan > 0 ? 1 : LoadingStatus.prepProgress();
+        share = PREP * prep + (1 - PREP) * share;
         overall = Math.max(overall, Math.min(100, (int) Math.floor(100 * share)));
     }
 
@@ -451,7 +470,7 @@ public final class PlanMapRenderer {
      * villages are still popping in before them. Returns the y below the last line.
      */
     private static int drawStatus(GuiGraphics g, int centreX, int y, int progressPercent, long now, boolean hamlets) {
-        String text = LoadingStatus.message();
+        String text = stageShown && StageRenderer.title() != null ? StageRenderer.title() : LoadingStatus.message();
         boolean fresh = SeedRetry.isNewWorld();
         if (!fresh) {
             // A saved world: its map, villages and hamlets were made when it was created, so the
@@ -524,7 +543,13 @@ public final class PlanMapRenderer {
         return (argb & 0xFF00FF00) | (argb & 0xFF) << 16 | (argb >> 16) & 0xFF;
     }
 
-    /** Frees the texture (the screen calls this when it closes). */
+    /** The loading screen closed: frees everything, the stage player included. */
+    public static void closeScreen() {
+        close();
+        StageRenderer.reset();
+    }
+
+    /** Frees the texture (also when the plan behind it changes, so not the stage player). */
     public static void close() {
         if (texture != null) {
             Minecraft.getInstance().getTextureManager().release(TEXTURE);

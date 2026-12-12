@@ -36,12 +36,67 @@ public final class SmokeTest {
         LOGGER.info("[smoke] client smoke test for world '{}'", world);
         NeoForge.EVENT_BUS.addListener(SmokeTest::onScreen);
         NeoForge.EVENT_BUS.addListener(SmokeTest::onTick);
+        if (world.startsWith("new:")) NeoForge.EVENT_BUS.addListener(SmokeTest::onLoadingRender);
+    }
+
+    // -- new-world mode (-Dterra_continental.smoke=new:<name>) ----------------------------------
+    // Creates a world on the pack's default world type and screenshots the loading screen every
+    // two seconds, logging each stage picture as it comes up, then halts once the world plan's map
+    // has been up a while: the TI-106 loading pictures, which only a new world shows.
+
+    private static long lastShot;
+    private static int shots;
+    private static String lastTitle;
+    private static long mapSince = -1;
+
+    private static void createWorld(Minecraft mc, String name) {
+        var settings = new net.minecraft.world.level.LevelSettings(name, net.minecraft.world.level.GameType.CREATIVE, false,
+                net.minecraft.world.Difficulty.PEACEFUL, true, new net.minecraft.world.level.GameRules(),
+                net.minecraft.world.level.WorldDataConfiguration.DEFAULT);
+        String preset = System.getProperty("terra_continental.smokePreset", "terra_continental:large_biomes");
+        var options = new net.minecraft.world.level.levelgen.WorldOptions(
+                net.minecraft.world.level.levelgen.WorldOptions.randomSeed(), true, false);
+        mc.createWorldOpenFlows().createFreshLevel(name, settings, options, ra -> ra
+                .registryOrThrow(net.minecraft.core.registries.Registries.WORLD_PRESET)
+                .getHolderOrThrow(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.WORLD_PRESET,
+                        net.minecraft.resources.ResourceLocation.parse(preset)))
+                .value().createWorldDimensions(), mc.screen);
+    }
+
+    private static void onLoadingRender(ScreenEvent.Render.Post e) {
+        if (!(e.getScreen() instanceof net.minecraft.client.gui.screens.LevelLoadingScreen)) return;
+        Minecraft mc = Minecraft.getInstance();
+        long now = net.minecraft.Util.getMillis();
+        String title = StageRenderer.title();
+        if (title != null && !title.equals(lastTitle)) {
+            LOGGER.info("[smoke] loading stage: {} ({} stages posted)", title,
+                    com.terracontinental.plan.LoadingStatus.stages().size());
+            lastTitle = title;
+        }
+        boolean map = StageRenderer.over();
+        if (map && mapSince < 0) {
+            mapSince = now;
+            LOGGER.info("[smoke] the world plan's map took over");
+        }
+        if (now - lastShot >= 2000 && shots < 80) {
+            lastShot = now;
+            String file = String.format("smoke-load-%02d.png", shots++);
+            net.minecraft.client.Screenshot.grab(mc.gameDirectory, file, mc.getMainRenderTarget(), msg -> {});
+        }
+        if (mapSince >= 0 && now - mapSince > 20_000) {
+            LOGGER.info("[smoke] done: {} screenshots", shots);
+            Runtime.getRuntime().halt(0);
+        }
     }
 
     private static void onScreen(ScreenEvent.Opening e) {
         if (!opened && e.getNewScreen() instanceof TitleScreen) {
             opened = true;
             Minecraft mc = Minecraft.getInstance();
+            if (world.startsWith("new:")) {
+                mc.execute(() -> createWorld(mc, world.substring(4)));
+                return;
+            }
             mc.execute(() -> mc.createWorldOpenFlows().openWorld(world, () -> {
                 LOGGER.error("[smoke] couldn't open world {}", world);
                 mc.stop();

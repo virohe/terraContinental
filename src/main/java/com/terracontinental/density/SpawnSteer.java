@@ -205,6 +205,9 @@ public final class SpawnSteer {
     static Layout search(DensityFunction upstream, NoiseHolderRef noise, Params p, double[][] baseCenters) {
         long start = System.nanoTime();
         LoadingStatus.message("Shaping the spawn continent");
+        // The loading screen watches (TI-106): the seed's land as each round reads it, then the
+        // round's best spawn continent drawn over it.
+        LoadingStatus.stage("Shaping the spawn continent", N, N, -R, -R, STEP);
         SplitMix rng = new SplitMix(steerSeed(noise));
         SplitMix offsets = new SplitMix(steerSeed(noise) ^ 0x0FF5E7L);
         Layout best = null;
@@ -227,6 +230,7 @@ public final class SpawnSteer {
                     double x = -R + j * (double) STEP;
                     up[i * N + j] = upstream.compute(new DensityFunction.SinglePointContext(
                             (int) x + fox, 0, (int) z + foz));
+                    LoadingStatus.paint(i * N + j, seaOrLand(up[i * N + j]));
                 }
             });
             Grid grid = new Grid(up, noise);
@@ -236,9 +240,14 @@ public final class SpawnSteer {
             int r = round;
             IntStream.range(0, drawn.size()).parallel()
                     .forEach(i -> laid[i] = evaluate(i, drawn.get(i), grid, baseCenters, p, r, fox, foz));
+            Layout roundBest = null;
             for (Layout l : laid) {
                 if (best == null || l.score() < best.score()) best = l;
+                if (roundBest == null || l.score() < roundBest.score()) roundBest = l;
             }
+            showLayout(roundBest, grid, p);
+            LoadingStatus.snapshot();
+            LoadingStatus.prepProgress(0.08f * (round + 1) / rounds);
             if (best.score() <= 0.0) break;
         }
         LOGGER.info("[spawn-steer] round {} layout {}: {} km2, roundness {}, nearest neighbour {} km, other land {}%,"
@@ -248,6 +257,32 @@ public final class SpawnSteer {
                 String.format("%.1f", best.others()), String.format("%.3f", best.score()),
                 (System.nanoTime() - start) / 1_000_000L);
         return best;
+    }
+
+    /** The upstream continentalness as the loading screen shows it: sea by depth, land by height. */
+    private static int seaOrLand(double u) {
+        if (u <= COAST) {
+            double t = Math.min(1, (COAST - u) / 0.8);
+            return com.terracontinental.plan.MapColors.mix(0xFF4E8FC4, 0xFF12305C, t);
+        }
+        return com.terracontinental.plan.WorldPlan.color(false, 63 + (int) Math.round((u - COAST) * 500), 63);
+    }
+
+    /** Paints a layout's land over the seed's: the continent this round would make. */
+    private static void showLayout(Layout lay, Grid g, Params p) {
+        if (lay == null) return;
+        double[][] w = g.warp(lay.wavelength());
+        int[] px = new int[N * N];
+        for (int i = 0; i < N; i++) {
+            double z = Grid.x(i);
+            for (int j = 0; j < N; j++) {
+                double x = Grid.x(j);
+                int q = i * N + j;
+                double c = falloffAt(lay, g.up[q], x, z, w[0][q], w[1][q], p);
+                px[q] = seaOrLand(c);
+            }
+        }
+        LoadingStatus.paintAll(px);
     }
 
     private record Draw(double[][] lobes, double soft, double warp, double wavelength, double level,

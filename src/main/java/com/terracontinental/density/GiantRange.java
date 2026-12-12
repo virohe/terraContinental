@@ -505,6 +505,7 @@ public final class GiantRange {
                 try {
                     long t0 = System.nanoTime();
                     double[] r = solve(key, p, s, env);
+                    com.terracontinental.plan.LoadingStatus.mark((int) p.x(), (int) p.z(), 1f, 1f, true);
                     mine.complete(r);
                     LOGGER.info("[giant] giant {} at {},{}: target {}, drop {} ({} ms)", k, (long) p.x(), (long) p.z(),
                             r[0], r[1], (System.nanoTime() - t0) / 1_000_000L);
@@ -545,7 +546,14 @@ public final class GiantRange {
             }
         }
         double[] ringX = Arrays.copyOf(rx, n), ringZ = Arrays.copyOf(rz, n);
-        Measure measure = (t, drop) -> measure(key, new double[]{t, drop}, env, summit, ringX, ringZ);
+        // Each trial moves the giant's gauge on the loading screen: a solve takes 10-20 of them.
+        int[] trials = {0};
+        int mx = (int) px, mz = (int) pz;
+        Measure measure = (t, drop) -> {
+            double v = measure(key, new double[]{t, drop}, env, summit, ringX, ringZ);
+            com.terracontinental.plan.LoadingStatus.mark(mx, mz, Math.min(0.95f, ++trials[0] / 16f), 1f, false);
+            return v;
+        };
 
         double cap = s.cap(), dmin = s.dropMin(), dmax = s.dropMax();
         double p0 = measure.at(t0, NO_SISTERS);

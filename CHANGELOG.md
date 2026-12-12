@@ -5,7 +5,30 @@ reconstructed on 2026-09-27; everything from
 0.0.1 to 0.7.3 landed in one catch-up commit (`15597b7`) because it had not been committed as
 it happened. Earlier history is in `git log`.
 
-## unreleased
+## 0.20.0 — 2026-12-12
+
+- **The loading screen shows each step as it works** (TI-106). A new world used to open on an empty
+  frame for its first minute. The steps before the world plan now each draw a picture while they
+  run, and the screen plays the pictures in order (each for at least 1.8 s), then hands over to
+  the plan's map:
+  - **Shaping the spawn continent**: the seed's land, row by row as it is read, then each
+    round's best spawn continent drawn over it.
+  - **Raising the giant peaks**: a marker on every giant, with a gauge that fills as the solver's
+    trials close in and turns green when the giant is solved. The climate starts measuring the
+    land while the giants are still being solved, so their gauges carry over onto that picture.
+  - Terra Climate adds its own pictures through the same API.
+  The percentage above the map now counts these steps, so it no longer sits at 0% through the
+  first minute. The new `LoadingStatus` stage API (stage, paint, snapshot, mark, view) lets other
+  mods post pictures. The atlas's climate and biome colours move to the common `MapColors`, so
+  server-side steps paint in the same colours.
+- Dev: `client/SmokeTest` with `-Dterra_continental.smoke=new:<name>` creates a world and
+  screenshots the loading screen every 2 s (`screenshots/smoke-load-*.png`).
+- **Flowing river banks** (TI-118). A river's line was nudged by a small-scale wobble of up to
+  ~33 blocks every ~32 blocks, which left ragged banks with islets (world 98, 6427, 2037). The
+  wobble is down to 0.3 of that: banks still wander, without the fine noise. New chunks beside
+  ones generated before may show a step at the bank.
+
+## 0.19.0 — 2026-12-12
 
 The user's 2026-12-12 playtest finds (world 98).
 

@@ -489,41 +489,12 @@ public final class AtlasBookScreen extends Screen {
      * hot and wet deep green; the noise router's -1..1 bands spread over the corners.
      */
     static int climateColor(double t, double v) {
-        double a = Mth.clamp((t + 1) / 2, 0, 1), b = Mth.clamp((v + 1) / 2, 0, 1);
-        int[] c00 = {0xE4, 0xE6, 0xEA}, c01 = {0x4F, 0x78, 0xB0}, c10 = {0xD9, 0xA4, 0x41}, c11 = {0x2E, 0x7D, 0x32};
-        int r = 0xFF000000;
-        for (int ch = 0; ch < 3; ch++) {
-            double top = c00[ch] * (1 - a) + c10[ch] * a, bottom = c01[ch] * (1 - a) + c11[ch] * a;
-            r |= ((int) Math.round(top * (1 - b) + bottom * b) & 0xFF) << (16 - 8 * ch);
-        }
-        return r;
+        return com.terracontinental.plan.MapColors.climate(t, v);
     }
 
     /** A steady colour per biome id: water blues for oceans and rivers, sand for beaches, else a hue from the id. */
     static int biomeColor(String id) {
-        int hash = id.hashCode() * 0x9E3779B1;
-        double jitter = ((hash >>> 8) & 0xFF) / 255.0;
-        if (id.contains("ocean") || id.contains("sea")) return hsv(0.58 + 0.04 * jitter, 0.55, 0.45 + 0.3 * jitter);
-        if (id.contains("river")) return hsv(0.55, 0.45, 0.85);
-        if (id.contains("beach") || id.contains("shore")) return hsv(0.12, 0.35, 0.9);
-        double hue = ((hash >>> 16) & 0xFFFF) / 65536.0;
-        return hsv(hue, 0.45 + 0.25 * jitter, 0.7 + 0.2 * (1 - jitter));
-    }
-
-    private static int hsv(double h, double s, double v) {
-        h = (h % 1 + 1) % 1;
-        int i = (int) (h * 6);
-        double f = h * 6 - i, p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s);
-        double r, g, b;
-        switch (i % 6) {
-            case 0 -> { r = v; g = t; b = p; }
-            case 1 -> { r = q; g = v; b = p; }
-            case 2 -> { r = p; g = v; b = t; }
-            case 3 -> { r = p; g = q; b = v; }
-            case 4 -> { r = t; g = p; b = v; }
-            default -> { r = v; g = p; b = q; }
-        }
-        return 0xFF000000 | (int) (r * 255) << 16 | (int) (g * 255) << 8 | (int) (b * 255);
+        return com.terracontinental.plan.MapColors.biome(id);
     }
 
     /** A textured quad at float coordinates; swapping u0 and u1 mirrors it. */

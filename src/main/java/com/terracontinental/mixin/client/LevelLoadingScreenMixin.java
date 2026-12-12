@@ -55,7 +55,7 @@ public abstract class LevelLoadingScreenMixin extends Screen {
 
     @Inject(method = "removed", at = @At("TAIL"), require = 0)
     private void terra_continental$releasePlan(CallbackInfo ci) {
-        PlanMapRenderer.close();
+        PlanMapRenderer.closeScreen();
         PlanPreviews.release();
         com.terracontinental.plan.LoadingStatus.reset();
         com.terracontinental.client.LoadingControls.reset();

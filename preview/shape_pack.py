@@ -882,8 +882,11 @@ def build(reg, params):
         out[RIVER_R] = {"type": "minecraft:flat_cache", "argument": {
             "type": "minecraft:shifted_noise", "noise": "terra_continental:parameter/ridge",
             "xz_scale": p["river_scale"], "y_scale": 0.0, "shift_y": 0.0,
-            "shift_x": {"type": "minecraft:mul", "argument1": 0.5, "argument2": "minecraft:shift_x"},
-            "shift_z": {"type": "minecraft:mul", "argument1": 0.5, "argument2": "minecraft:shift_z"}}}
+            # The shift wobbles the river's line on a ~32-block scale; at 0.06 xz_scale half the
+            # vanilla shift moved it +-33 blocks and left ragged banks with islets (TI-118, world
+            # 98). At 0.15 the bank still wanders but flows.
+            "shift_x": {"type": "minecraft:mul", "argument1": 0.15, "argument2": "minecraft:shift_x"},
+            "shift_z": {"type": "minecraft:mul", "argument1": 0.15, "argument2": "minecraft:shift_z"}}}
         out[RIVER_CHANNEL] = {"type": "minecraft:flat_cache", "argument": linear_spline(
             {"type": "minecraft:abs", "argument": RIVER_R},
             [(0.03 * k, 1.0), (0.1 * k, 0.0)], flat_ends=True)}

@@ -462,8 +462,13 @@ public final class GiantPeaksFunction implements DensityFunction {
         int total = where.length;
         java.util.concurrent.atomic.AtomicInteger solved = new java.util.concurrent.atomic.AtomicInteger();
         com.terracontinental.plan.LoadingStatus.message("Raising the giant peaks: 0 of " + total);
+        // On the loading screen (TI-106): each giant marked on the spawn continent's picture, its
+        // gauge filling as the solver's trials close in on its height.
+        com.terracontinental.plan.LoadingStatus.stageOverLast("Raising the giant peaks");
+        for (GiantRange.Placed g : where) com.terracontinental.plan.LoadingStatus.mark((int) g.x(), (int) g.z(), 0f, 1f, false);
         GiantRange.solution(world(), 0, where[0], mode.solve().get());
         com.terracontinental.plan.LoadingStatus.message("Raising the giant peaks: " + solved.incrementAndGet() + " of " + total);
+        com.terracontinental.plan.LoadingStatus.prepProgress(0.08f + 0.72f * solved.get() / total);
         java.util.concurrent.CompletableFuture<?>[] rest = new java.util.concurrent.CompletableFuture<?>[where.length - 1];
         for (int k = 1; k < where.length; k++) {
             int kk = k;
@@ -471,6 +476,7 @@ public final class GiantPeaksFunction implements DensityFunction {
                     () -> {
                         GiantRange.solution(world(), kk, where[kk], mode.solve().get());
                         com.terracontinental.plan.LoadingStatus.message("Raising the giant peaks: " + solved.incrementAndGet() + " of " + total);
+                        com.terracontinental.plan.LoadingStatus.prepProgress(0.08f + 0.72f * solved.get() / total);
                     },
                     r -> {
                         Thread t = new Thread(r, "Terra Continental giant presolve " + kk);

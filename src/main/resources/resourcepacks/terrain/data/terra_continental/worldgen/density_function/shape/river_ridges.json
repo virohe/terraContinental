@@ -8,12 +8,12 @@
   "shift_y": 0.0,
   "shift_x": {
    "type": "minecraft:mul",
-   "argument1": 0.5,
+   "argument1": 0.15,
    "argument2": "minecraft:shift_x"
   },
   "shift_z": {
    "type": "minecraft:mul",
-   "argument1": 0.5,
+   "argument1": 0.15,
    "argument2": "minecraft:shift_z"
   }
  }
