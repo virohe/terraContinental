@@ -5,6 +5,17 @@ reconstructed on 2026-09-27; everything from
 0.0.1 to 0.7.3 landed in one catch-up commit (`15597b7`) because it had not been committed as
 it happened. Earlier history is in `git log`.
 
+## 0.22.1 — 2026-12-13
+
+- **Fixed: the atlas never finished and the game couldn't save or quit** (0.22.0). Every lake fill
+  ran behind one shared lock, and the atlas (which reads biomes across the whole world) started
+  fills by the thousand. Past the world border the water map has no open sea to stop at, so each
+  of those ran to the 50 km² cap, seconds apiece, while every other thread waited: the atlas
+  cooldown stood still, chunks never finished generating, and the server waited on them forever
+  when saving. Now fills take no lock, stop at the first water-map point of the sea (every 512
+  blocks), treat water past the map as sea, and keep their answers for the whole session. On world
+  99's seed the atlas maps 340 km in about 40 s, the same as with the lake check switched off.
+
 ## 0.22.0 — 2026-12-12
 
 - **Inland water is lake, not ocean** (world-98 finds). Where the ground dips under the sea inland,

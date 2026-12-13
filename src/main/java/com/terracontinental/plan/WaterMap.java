@@ -83,6 +83,19 @@ public final class WaterMap {
         return seaCell(iz * n + ix) && seaCell(iz * n + ix + 1) && seaCell((iz + 1) * n + ix) && seaCell((iz + 1) * n + ix + 1);
     }
 
+    /** Whether block (x, z) is inside the map (the world border and a little beyond). */
+    public boolean covers(int x, int z) {
+        int ix = Math.floorDiv(x - origin, STEP), iz = Math.floorDiv(z - origin, STEP);
+        return ix >= 0 && iz >= 0 && ix + 1 < n && iz + 1 < n;
+    }
+
+    /** Whether block (x, z) is one of the map's points, and water of the sea (not a lake). */
+    public boolean seaPoint(int x, int z) {
+        if (Math.floorMod(x - origin, STEP) != 0 || Math.floorMod(z - origin, STEP) != 0) return false;
+        int ix = (x - origin) / STEP, iz = (z - origin) / STEP;
+        return ix >= 0 && iz >= 0 && ix < n && iz < n && seaCell(iz * n + ix);
+    }
+
     private boolean seaCell(int i) {
         return height[i] <= sea && !lake[i];
     }

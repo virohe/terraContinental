@@ -82,9 +82,13 @@ public final class BeachLine {
     private static final ConcurrentHashMap<Long, Long> POINTS = new ConcurrentHashMap<>();
     /** Per biome column (quart x, z): the continentalness to pick with, NaN to leave the lookup alone. */
     private static final ConcurrentHashMap<Long, Float> COLUMNS = new ConcurrentHashMap<>();
-    /** Per lake-grid cell of water the router calls ocean: true for a lake, false for the sea. */
-    private static final ConcurrentHashMap<Long, Boolean> BODIES = new ConcurrentHashMap<>();
-    private static final Object FILL = new Object();
+    /**
+     * Lake-grid cells by 16x16 tile (one water-map cell): {@link #DRY}, {@link #WATER} (router-ocean
+     * water, body not yet known), {@link #SEA}, {@link #LAKE}, or 0 (not looked at). Kept for the whole
+     * session: the atlas reads biomes over the whole world, and a fill thrown away is a fill redone.
+     */
+    private static final ConcurrentHashMap<Long, byte[]> TILES = new ConcurrentHashMap<>();
+    private static final byte DRY = 1, WATER = 2, SEA = 3, LAKE = 4;
 
     private BeachLine() {
     }
@@ -93,7 +97,7 @@ public final class BeachLine {
     public static void load(ServerLevel level) {
         POINTS.clear();
         COLUMNS.clear();
-        BODIES.clear();
+        TILES.clear();
         int width = TerraConfig.BEACH_WIDTH.get();
         double lakeKm2 = TerraConfig.LAKE_KM2.get();
         if ((width <= 0 && lakeKm2 <= 0) || WorldPlan.get(level) == null) {
@@ -116,7 +120,7 @@ public final class BeachLine {
         state = null;
         POINTS.clear();
         COLUMNS.clear();
-        BODIES.clear();
+        TILES.clear();
     }
 
     /**
@@ -207,16 +211,18 @@ public final class BeachLine {
      * of such water within two cells; water with none that near is a pond too small for the grid, a lake.
      */
     static boolean lake(State st, int x, int z) {
-        if (st.water == null || st.water.openSea(x, z)) return false;
+        // Past the map (the world border) there is nothing to tell sea from lake by, and no one lives
+        // there: the atlas samples a little beyond, where a fill would run to the size cap every time.
+        if (st.water == null || !st.water.covers(x, z) || st.water.openSea(x, z)) return false;
         int cx = Math.round(x / (float) LAKE_GRID), cz = Math.round(z / (float) LAKE_GRID);
         for (int d = 0; d <= REACH_CELLS; d++) {
             for (int dz = -d; dz <= d; dz++)
                 for (int dx = -d; dx <= d; dx++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != d) continue;
-                    long cell = cell(cx + dx, cz + dz);
-                    Boolean known = BODIES.get(cell);
-                    if (known != null) return known;
-                    if (oceanWater(st, (cx + dx) * LAKE_GRID, (cz + dz) * LAKE_GRID)) return fill(st, cell);
+                    byte s = state(st, cx + dx, cz + dz);
+                    if (s == SEA) return false;
+                    if (s == LAKE) return true;
+                    if (s == WATER) return fill(st, cx + dx, cz + dz);
                 }
         }
         return true;
@@ -226,53 +232,67 @@ public final class BeachLine {
         return ((long) cx << 32) ^ (cz & 0xFFFFFFFFL);
     }
 
+    /** A lake-grid cell's state, looking at the ground the first time. */
+    private static byte state(State st, int cx, int cz) {
+        byte[] t = TILES.computeIfAbsent(cell(cx >> 4, cz >> 4), k -> new byte[256]);
+        int i = ((cz & 15) << 4) | (cx & 15);
+        byte s = t[i];
+        if (s != 0) return s;
+        s = oceanWater(st, cx * LAKE_GRID, cz * LAKE_GRID) ? WATER : DRY;
+        if (t[i] == 0) t[i] = s;
+        return s;
+    }
+
+    private static void mark(int cx, int cz, byte v) {
+        TILES.computeIfAbsent(cell(cx >> 4, cz >> 4), k -> new byte[256])[((cz & 15) << 4) | (cx & 15)] = v;
+    }
+
     /**
-     * Sea or lake for the body holding {@code start}: flood fill over router-ocean water, each cell
-     * joining any within {@link #REACH_CELLS}. It is the sea's if it reaches the open sea, a body
-     * already found to be the sea's, or more than lake_km2; else a lake. Every cell visited gets the
-     * answer, and any start in a body gives the same one, whichever chunk asks first.
+     * Sea or lake for the body holding cell (sx, sz): flood fill over router-ocean water, each cell
+     * joining any within {@link #REACH_CELLS}. It is the sea's as soon as it reaches a water-map point
+     * of the sea (one every 512 blocks, so along a coast within a few hundred blocks), the open sea,
+     * a cell already found to be the sea's, or more than lake_km2; else a lake. Every cell visited
+     * gets the answer, and any start in a body gives the same one, whichever chunk asks first. No
+     * lock: two threads in one body both work it out, to the same answer, and neither waits.
      */
-    private static boolean fill(State st, long start) {
-        Boolean v = BODIES.get(start);
-        if (v != null) return v;
-        synchronized (FILL) {
-            v = BODIES.get(start);
-            if (v != null) return v;
-            ArrayDeque<Long> queue = new ArrayDeque<>();
-            HashSet<Long> seen = new HashSet<>();
-            List<Long> body = new ArrayList<>();
-            queue.add(start);
-            seen.add(start);
-            boolean lake = true;
-            while (!queue.isEmpty()) {
-                long c = queue.poll();
-                body.add(c);
-                int cx = (int) (c >> 32), cz = (int) c;
-                Boolean known = BODIES.get(c);
-                if (known != null) {
-                    lake = known;
-                    break;
-                }
-                if (body.size() > st.lakeCells || st.water.openSea(cx * LAKE_GRID, cz * LAKE_GRID)) {
-                    lake = false;
-                    break;
-                }
-                for (int dz = -REACH_CELLS; dz <= REACH_CELLS; dz++)
-                    for (int dx = -REACH_CELLS; dx <= REACH_CELLS; dx++) {
-                        long nb = cell(cx + dx, cz + dz);
-                        if (seen.add(nb) && oceanWater(st, (cx + dx) * LAKE_GRID, (cz + dz) * LAKE_GRID)) queue.add(nb);
-                    }
+    private static boolean fill(State st, int sx, int sz) {
+        long t0 = System.nanoTime();
+        ArrayDeque<Long> queue = new ArrayDeque<>();
+        HashSet<Long> seen = new HashSet<>();
+        List<Long> body = new ArrayList<>();
+        long start = cell(sx, sz);
+        queue.add(start);
+        seen.add(start);
+        boolean lake = true;
+        while (!queue.isEmpty()) {
+            long c = queue.poll();
+            body.add(c);
+            int cx = (int) (c >> 32), cz = (int) c;
+            byte s = state(st, cx, cz);
+            if (s == SEA || s == LAKE) {
+                lake = s == LAKE;
+                break;
             }
-            if (BODIES.size() > CACHE_MAX) BODIES.clear();
-            for (long c : body) BODIES.put(c, lake);
-            for (long c : queue) BODIES.put(c, lake);
-            if (lake && body.size() > 64) {
-                int cx = (int) (start >> 32), cz = (int) start;
-                LOGGER.debug("[beach-line] lake of {} km2 at {} {}", body.size() * (LAKE_GRID * LAKE_GRID) / 1e6,
-                        cx * LAKE_GRID, cz * LAKE_GRID);
+            int bx = cx * LAKE_GRID, bz = cz * LAKE_GRID;
+            if (body.size() > st.lakeCells || !st.water.covers(bx, bz) || st.water.seaPoint(bx, bz) || st.water.openSea(bx, bz)) {
+                lake = false;
+                break;
             }
-            return lake;
+            for (int dz = -REACH_CELLS; dz <= REACH_CELLS; dz++)
+                for (int dx = -REACH_CELLS; dx <= REACH_CELLS; dx++) {
+                    long nb = cell(cx + dx, cz + dz);
+                    if (seen.add(nb) && state(st, cx + dx, cz + dz) != DRY) queue.add(nb);
+                }
         }
+        byte v = lake ? LAKE : SEA;
+        for (long c : body) mark((int) (c >> 32), (int) c, v);
+        for (long c : queue) mark((int) (c >> 32), (int) c, v);
+        long ms = (System.nanoTime() - t0) / 1_000_000L;
+        if (ms > 1000 || (lake && body.size() > 64)) {
+            LOGGER.debug("[beach-line] {} of {} cells at {} {} in {} ms", lake ? "lake" : "sea", body.size(),
+                    sx * LAKE_GRID, sz * LAKE_GRID, ms);
+        }
+        return lake;
     }
 
     private static long point(State st, int x, int z) {
